@@ -776,6 +776,7 @@ function Get-PcHealthCrashes {
 # Internet check and antivirus/firewall check.
 
 function Get-PcHealthInternet {
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingComputerNameHardcoded', '', Justification = '1.1.1.1 is a public resolver address used as a ping target, not a computer name.')]
     param([switch]$NoNetwork)
     if ($NoNetwork) {
         return (New-PcResult -Category 'Internet' -Status 'Skipped' -Summary 'Skipped - you chose not to check the internet.' -Detail @('Use pchealth without -NoNetwork to check the internet.'))
