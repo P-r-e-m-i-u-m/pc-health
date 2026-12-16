@@ -1,0 +1,4 @@
+pchealth-report.txt
+TestResults/
+*.trx
+_localcheck.ps1
