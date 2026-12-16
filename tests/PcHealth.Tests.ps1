@@ -440,6 +440,13 @@ Describe 'Scoring, verdict, and output format' {
         $out = Invoke-PcHealthMain -Help
         (($out -join "`n") -match 'Usage: pchealth') | Should -BeTrue
     }
+
+    It 'Show-PcHelpText returns many separate lines, not one joined line' {
+        $lines = @(Show-PcHelpText)
+        ($lines.Count -gt 10) | Should -BeTrue
+        $lines[0] | Should -Match '^pc-health - plain words PC health check \(version '
+        $lines[1] | Should -Be ''
+    }
 }
 
 Describe 'Built artifacts' {

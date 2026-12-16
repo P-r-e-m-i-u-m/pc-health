@@ -156,7 +156,7 @@ function Write-PcReportFile {
 
 function Show-PcHelpText {
     $lines = @(
-        'pc-health - plain words PC health check (version ' + $script:PcHealthVersion + ')',
+        ('pc-health - plain words PC health check (version ' + $script:PcHealthVersion + ')'),
         '',
         'Usage: pchealth [flags]',
         '',
