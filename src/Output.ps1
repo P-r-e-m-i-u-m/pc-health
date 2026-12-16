@@ -41,10 +41,16 @@ function Format-PcCategoryLine {
     }
     $category = ([string]$Result.Category).PadRight(12)
     $prefix = $marker + $category + ' '
-    $budget = 79 - $prefix.Length
-    if ($budget -lt 10) { $budget = 10 }
-    $summary = Limit-PcLineText ([string]$Result.Summary) $budget
-    return Limit-PcLineText ($prefix + $summary) 79
+    $avail = 79 - $prefix.Length
+    if ($avail -lt 10) { $avail = 10 }
+    $summaryLines = @(Format-PcWrappedText -Text ([string]$Result.Summary) -Width $avail -Indent '')
+    if ($summaryLines.Count -eq 0) { return $prefix.TrimEnd() }
+    $outLines = @($prefix + $summaryLines[0])
+    $pad = ' ' * $prefix.Length
+    for ($i = 1; $i -lt $summaryLines.Count; $i++) {
+        $outLines += $pad + $summaryLines[$i]
+    }
+    return ($outLines -join "`r`n")
 }
 
 function Format-PcAdviceLines {

@@ -228,25 +228,32 @@ function Format-PcWrappedText {
     )
     $clean = ConvertTo-PcSafeText $Text
     if ([string]::IsNullOrWhiteSpace($clean)) { return @() }
+    $avail = $Width - $Indent.Length
+    if ($avail -lt 1) { return @((Limit-PcLineText ($Indent + $clean) $Width)) }
     $words = $clean.Split(' ')
     $lines = @()
     $current = $Indent
-    foreach ($word in $words) {
-        if ([string]::IsNullOrWhiteSpace($word)) { continue }
+    foreach ($wordRaw in $words) {
+        if ([string]::IsNullOrWhiteSpace($wordRaw)) { continue }
+        $word = [string]$wordRaw
         $candidate = $current
         if ($candidate -eq $Indent) { $candidate = $Indent + $word }
         else { $candidate = $current + ' ' + $word }
-        if ($candidate.Length -gt $Width) {
-            if ($current -ne $Indent) { $lines += $current }
-            $candidate = $Indent + $word
-            if ($candidate.Length -gt $Width) {
-                $candidate = Limit-PcLineText $candidate $Width
-                $lines += $candidate
-                $current = $Indent
-                continue
-            }
+        if ($candidate.Length -le $Width) {
+            $current = $candidate
+            continue
         }
-        $current = $candidate
+        if ($current -ne $Indent) {
+            $lines += $current
+            $current = $Indent
+        }
+        # Fresh line. A single word longer than the line gets chunked
+        # onto the next line instead of being cut off.
+        while ($word.Length -gt $avail) {
+            $lines += $Indent + $word.Substring(0, $avail)
+            $word = $word.Substring($avail)
+        }
+        $current = $Indent + $word
     }
     if ($current -ne $Indent) { $lines += $current }
     if ($lines.Count -eq 0) { $lines += Limit-PcLineText ($Indent + $clean) $Width }

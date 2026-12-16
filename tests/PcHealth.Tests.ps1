@@ -96,7 +96,7 @@ Describe 'Storage check (mocked)' {
         $r.Advice | Should -Be 'Back up your files today.'
     }
 
-    It 'is Warn when space is low and names the biggest space user' {
+    It 'is Fail when free space is under 10 percent and names the biggest space user' {
         Mock Get-PcCim {
             param($ClassName, $Filter, $Namespace, $Property)
             switch ($ClassName) {
@@ -109,9 +109,152 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @([PSCustomObject]@{ Name = 'Ollama models'; Bytes = [double](30 * 1073741824) }) }
         $r = Get-PcHealthStorage
-        $r.Status | Should -Be 'Warn'
+        $r.Status | Should -Be 'Fail'
         $r.Advice | Should -Match 'Ollama models'
         $r.Detail | Should -Match 'Big space user'
+    }
+
+    It 'is Warn when free space is under 20 percent' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](75 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        $r = Get-PcHealthStorage
+        $r.Status | Should -Be 'Warn'
+        $r.Summary | Should -Be 'A drive is getting full.'
+    }
+
+    It 'maps physical HealthStatus <Hs> to <Exp> (numbers and strings)' -TestCases @(
+        @{ Hs = 0; Exp = 'Ok' }
+        @{ Hs = 1; Exp = 'Warn' }
+        @{ Hs = 2; Exp = 'Fail' }
+        @{ Hs = 5; Exp = 'Ok' }
+        @{ Hs = 'Healthy'; Exp = 'Ok' }
+        @{ Hs = $null; Exp = 'Ok' }
+    ) {
+        param($Hs, $Exp)
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = $Hs }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        (Get-PcHealthStorage).Status | Should -Be $Exp
+    }
+
+    It 'only says may be failing when Unhealthy or PredictFailure, not for Warning' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 1 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        $r = Get-PcHealthStorage
+        $r.Status | Should -Be 'Warn'
+        ($r.Summary -match 'may be failing') | Should -BeFalse
+        ($r.Advice -match 'Back up your files today') | Should -BeFalse
+    }
+
+    It 'shows life left and temperature when the counters report them' {
+        $script:MockWear = 0
+        $script:MockTemp = 39
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = $script:MockWear; Temperature = $script:MockTemp; ReadErrorsUncorrected = 0; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 2; WriteErrorsCorrected = 1 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        $r = Get-PcHealthStorage
+        $r.Status | Should -Be 'Ok'
+        $r.Summary | Should -Be 'Drive is healthy. 100% life left. 39 C.'
+        $r.Detail | Should -Match 'life left: about 100%'
+    }
+
+    It 'warns at wear 85 and fails at wear 95 (life USED, not life left)' {
+        $script:MockTemp = 40
+        $script:MockWear = 85
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = $script:MockWear; Temperature = $script:MockTemp; ReadErrorsUncorrected = 0; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 0; WriteErrorsCorrected = 0 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        $warned = Get-PcHealthStorage
+        $warned.Status | Should -Be 'Warn'
+        $warned.Detail | Should -Match 'life left: about 15%'
+        $script:MockWear = 95
+        $failed = Get-PcHealthStorage
+        $failed.Status | Should -Be 'Fail'
+        $failed.Advice | Should -Match 'replacement'
+    }
+
+    It 'warns at 60 C and fails at 75 C drive temperature' {
+        $script:MockWear = 10
+        $script:MockTemp = 60
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = $script:MockWear; Temperature = $script:MockTemp; ReadErrorsUncorrected = 0; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 0; WriteErrorsCorrected = 0 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        (Get-PcHealthStorage).Status | Should -Be 'Warn'
+        $script:MockTemp = 75
+        (Get-PcHealthStorage).Status | Should -Be 'Fail'
+    }
+
+    It 'treats null wear and temperature as unknown, and uncorrected errors as Warn' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = $null; Temperature = $null; ReadErrorsUncorrected = 3; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 1; WriteErrorsCorrected = 0 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        $r = Get-PcHealthStorage
+        $r.Status | Should -Be 'Warn'
+        $r.Detail | Should -Match 'life left is unknown'
+        $r.Detail | Should -Match 'temperature is unknown'
+        $r.Detail | Should -Match 'could not be corrected'
     }
 }
 
@@ -380,9 +523,13 @@ Describe 'Scoring, verdict, and output format' {
         (Get-PcVerdictText -Results $fail -Score 88) | Should -Be 'Your PC needs attention now. 1 thing needs attention. 88/100'
     }
 
-    It 'every category line is 79 columns or less' {
-        $r = New-PcResult -Category 'Storage' -Status 'Warn' -Summary ('x' * 200)
-        ((Format-PcCategoryLine $r).Length -le 79) | Should -BeTrue
+    It 'every category line wraps onto the next line instead of being cut off' {
+        $longSummary = (@(1..40 | ForEach-Object { 'word' }) -join ' ')
+        $text = Format-PcCategoryLine (New-PcResult -Category 'Storage' -Status 'Warn' -Summary $longSummary)
+        $text.Contains('...') | Should -BeFalse
+        $split = @($text -split "`r`n")
+        ($split.Count -gt 1) | Should -BeTrue
+        foreach ($line in $split) { ($line.Length -le 79) | Should -BeTrue }
         ((Format-PcCategoryLine (New-PcResult -Category 'Memory' -Status 'Ok' -Summary 'fine')).StartsWith('[OK]')) | Should -BeTrue
         ((Format-PcCategoryLine (New-PcResult -Category 'Memory' -Status 'Fail' -Summary 'bad')).StartsWith('[X]')) | Should -BeTrue
         ((Format-PcCategoryLine (New-PcResult -Category 'Memory' -Status 'Skipped' -Summary 'skip')).StartsWith('[-]')) | Should -BeTrue
