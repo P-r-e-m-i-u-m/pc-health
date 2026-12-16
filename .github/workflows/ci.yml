@@ -15,19 +15,19 @@ concurrency:
 
 jobs:
   test:
-    name: Test (${{ matrix.shell }})
+    name: Test (${{ matrix.ps }})
     runs-on: windows-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shell: [powershell, pwsh]
+        ps: [powershell, pwsh]
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
 
       - name: Install Pester 5
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           try {
             [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
@@ -38,7 +38,7 @@ jobs:
           exit 0
 
       - name: Build and verify committed dist is in sync
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           & .\build.ps1
           if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
@@ -51,7 +51,7 @@ jobs:
           exit 0
 
       - name: Run Pester tests (mocked data)
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           Import-Module Pester -MinimumVersion 5.0.0 -Force
           $result = Invoke-Pester -Path .\tests -Output Detailed -PassThru
@@ -60,7 +60,7 @@ jobs:
           exit 0
 
       - name: Smoke run as JSON (real runner, no admin, no network check)
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $exe = (Get-Process -Id $PID).Path
           $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-smoke.json'
@@ -74,7 +74,7 @@ jobs:
           exit 0
 
       - name: Smoke run plain output stays short and clean
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $exe = (Get-Process -Id $PID).Path
           $outPath = Join-Path $env:RUNNER_TEMP 'pchealth-smoke.txt'
@@ -90,7 +90,7 @@ jobs:
           exit 0
 
       - name: Install from local dist (no admin)
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $exe = (Get-Process -Id $PID).Path
           $installDir = Join-Path $env:RUNNER_TEMP ('pchealth-local-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -105,7 +105,7 @@ jobs:
           exit 0
 
       - name: Installed pchealth command works in a fresh shell
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           $exe = (Get-Process -Id $PID).Path
@@ -118,7 +118,7 @@ jobs:
           exit 0
 
       - name: Update local install, then uninstall it
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $exe = (Get-Process -Id $PID).Path
           & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update -SourceDir .\dist -InstallDir $env:PCLOCAL
@@ -133,7 +133,7 @@ jobs:
           exit 0
 
       - name: Install from GitHub download (hash verified), then uninstall
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $exe = (Get-Process -Id $PID).Path
           $installDir = Join-Path $env:RUNNER_TEMP ('pchealth-download-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -149,7 +149,7 @@ jobs:
           exit 0
 
       - name: run.ps1 smoke run without installing
-        shell: ${{ matrix.shell }}
+        shell: ${{ matrix.ps }}
         run: |
           $exe = (Get-Process -Id $PID).Path
           $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-run.json'
