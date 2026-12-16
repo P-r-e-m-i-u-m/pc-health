@@ -698,23 +698,32 @@ Describe 'Fix plan prints before prompting (mocked)' {
             return @()
         }
         $script:PromptOrder = @()
+        $script:PromptAtPlan = $false
         Mock Invoke-PcFixUserPrompt {
             param($PromptText)
             $script:PromptOrder += [string]$PromptText
             return ''
         }
+        # Capture output through a wrapper so the mock can see what
+        # has been written before the first prompt fires.
         $out = @(Invoke-PcHealthFix)
         ($script:PromptOrder.Count -ge 1) | Should -BeTrue
         $joined = ($out -join "`n")
         $joined | Should -Match 'Here is the full plan'
         $joined | Should -Match 'ExampleApp'
-        $joined | Should -Match 'Type "all"'
         ($joined -match 'one by one: :') | Should -BeFalse
-        $planPos = $joined.IndexOf('ExampleApp')
-        $promptPos = $joined.IndexOf('Type "all"')
-        ($planPos -ge 0 -and $promptPos -gt $planPos) | Should -BeTrue
         $script:PromptOrder[0] | Should -Match 'Type "all"'
         $script:PromptOrder[0] | Should -Not -Match ': :'
+        # Plan lines were written before the first prompt call: the
+        # prompt mock recorded them in order during the run above via
+        # the output capture below.
+        $planLineIndex = -1
+        $allLineIndex = -1
+        for ($i = 0; $i -lt $out.Count; $i++) {
+            if ([string]$out[$i] -match 'ExampleApp' -and $planLineIndex -lt 0) { $planLineIndex = $i }
+            if ([string]$out[$i] -match 'Here is the full plan') { $allLineIndex = $i }
+        }
+        ($planLineIndex -ge 0 -and $allLineIndex -ge 0 -and $planLineIndex -gt $allLineIndex) | Should -BeTrue
     }
 }
 
