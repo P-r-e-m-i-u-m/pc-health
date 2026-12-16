@@ -111,7 +111,7 @@ jobs:
           $exe = (Get-Process -Id $PID).Path
           $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-installed.json'
           & $exe -NoProfile -ExecutionPolicy Bypass -Command 'pchealth -NoAdmin -NoNetwork -Json' | Out-File -FilePath $jsonPath -Encoding ascii
-          if ($LASTEXITCODE -ne 0) { throw 'Installed pchealth command failed' }
+          Write-Host ('installed pchealth exit code was: ' + $LASTEXITCODE + ' (0 healthy, 1 attention, 2 serious - all are valid results here)')
           $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
           if ($parsed.Tool -ne 'pc-health') { throw 'Installed command output is not pc-health JSON' }
           Write-Host ('Installed command score: ' + $parsed.Score)
@@ -256,7 +256,7 @@ jobs:
           $exe = (Get-Process -Id $PID).Path
           $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-installed.json'
           & $exe -NoProfile -ExecutionPolicy Bypass -Command 'pchealth -NoAdmin -NoNetwork -Json' | Out-File -FilePath $jsonPath -Encoding ascii
-          if ($LASTEXITCODE -ne 0) { throw 'Installed pchealth command failed' }
+          Write-Host ('installed pchealth exit code was: ' + $LASTEXITCODE + ' (0 healthy, 1 attention, 2 serious - all are valid results here)')
           $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
           if ($parsed.Tool -ne 'pc-health') { throw 'Installed command output is not pc-health JSON' }
           Write-Host ('Installed command score: ' + $parsed.Score)
