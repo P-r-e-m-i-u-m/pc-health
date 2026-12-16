@@ -501,18 +501,22 @@ function Get-PcHealthStorage {
     # Main source: the Storage cmdlets reach the counter through the
     # PhysicalDisk association. A bare CIM class query often returns
     # nothing on real machines. Direct CIM stays as a fallback below.
-    try {
-        $physicalForCounters = @(Get-PhysicalDisk -ErrorAction Stop)
-        foreach ($pdisk in $physicalForCounters) {
-            try {
-                $got = @($pdisk | Get-StorageReliabilityCounter -ErrorAction Stop)
-                foreach ($g in $got) { if ($null -ne $g) { $counters += $g } }
+    $hasStorageCmdlet = $null
+    try { $hasStorageCmdlet = Get-Command Get-PhysicalDisk -ErrorAction Stop } catch { $hasStorageCmdlet = $null }
+    if ($null -ne $hasStorageCmdlet) {
+        try {
+            $physicalForCounters = @(Get-PhysicalDisk -ErrorAction Stop)
+            foreach ($pdisk in $physicalForCounters) {
+                try {
+                    $got = @($pdisk | Get-StorageReliabilityCounter -ErrorAction Stop)
+                    foreach ($g in $got) { if ($null -ne $g) { $counters += $g } }
+                }
+                catch { }
             }
-            catch { }
         }
-    }
-    catch {
-        $counters = @()
+        catch {
+            $counters = @()
+        }
     }
     if ($counters.Count -eq 0) {
         try {
