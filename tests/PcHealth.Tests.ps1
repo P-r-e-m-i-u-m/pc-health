@@ -705,16 +705,14 @@ Describe 'Fix plan prints before prompting (mocked)' {
         }
         $out = @(Invoke-PcHealthFix)
         ($script:PromptOrder.Count -ge 1) | Should -BeTrue
-        $planIndex = -1
-        $promptIndex = -1
-        for ($i = 0; $i -lt $out.Count; $i++) {
-            if ([string]$out[$i] -match 'ExampleApp' -and $planIndex -lt 0) { $planIndex = $i }
-            if ([string]$out[$i] -match 'Change this one') { $promptIndex = $i }
-        }
-        ($planIndex -ge 0) | Should -BeTrue
-        (($out -join "`n") -match 'Here is the full plan') | Should -BeTrue
-        (($out -join "`n") -match 'Type "all"') | Should -BeTrue
-        ((($out -join "`n") -match 'one by one: :') ) | Should -BeFalse
+        $joined = ($out -join "`n")
+        $joined | Should -Match 'Here is the full plan'
+        $joined | Should -Match 'ExampleApp'
+        $joined | Should -Match 'Type "all"'
+        ($joined -match 'one by one: :') | Should -BeFalse
+        $planPos = $joined.IndexOf('ExampleApp')
+        $promptPos = $joined.IndexOf('Type "all"')
+        ($planPos -ge 0 -and $promptPos -gt $planPos) | Should -BeTrue
         $script:PromptOrder[0] | Should -Match 'Type "all"'
         $script:PromptOrder[0] | Should -Not -Match ': :'
     }
