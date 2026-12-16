@@ -11,11 +11,11 @@ function Get-PcHealthGraphics {
     $oldestYears = 0.0
     $badStatus = $false
     foreach ($gpu in $gpus) {
-        $line = 'Graphics: ' + (ConvertTo-PcSafeText ([string]$gpu.Name))
-        if (-not [string]::IsNullOrWhiteSpace([string]$gpu.DriverVersion)) {
-            $line += (' - driver version {0}' -f (ConvertTo-PcSafeText ([string]$gpu.DriverVersion)))
-        }
+        $line = 'Graphics: ' + (ConvertTo-PcSafeText ([string]$gpu.Name)) + '.'
         $details += $line
+        if (-not [string]::IsNullOrWhiteSpace([string]$gpu.DriverVersion)) {
+            $details += ('Driver version: {0}.' -f (ConvertTo-PcSafeText ([string]$gpu.DriverVersion)))
+        }
         if (-not [string]::IsNullOrWhiteSpace([string]$gpu.Status) -and ([string]$gpu.Status -ne 'OK')) { $badStatus = $true }
         $driverDate = $null
         try { $driverDate = [datetime]$gpu.DriverDate } catch { $driverDate = $null }

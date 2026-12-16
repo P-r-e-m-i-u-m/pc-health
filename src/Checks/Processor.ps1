@@ -8,7 +8,7 @@ function Get-PcHealthProcessor {
     }
     $details = @()
     $name = ConvertTo-PcSafeText ([string]$cpu.Name)
-    if (-not [string]::IsNullOrWhiteSpace($name)) { $details += ('Processor: ' + $name) }
+    if (-not [string]::IsNullOrWhiteSpace($name)) { $details += ('Processor: ' + $name + '.') }
     $load = $null
     try { if ($null -ne $cpu.LoadPercentage) { $load = [int]$cpu.LoadPercentage } } catch { $load = $null }
     if ($null -ne $load) { $details += ('Processor load just now: {0}%. This is a moment in time, so one high reading alone is not a fault.' -f $load) }

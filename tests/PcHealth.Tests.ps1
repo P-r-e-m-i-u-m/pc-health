@@ -237,6 +237,29 @@ Describe 'Storage check (mocked)' {
         (Get-PcHealthStorage).Status | Should -Be 'Fail'
     }
 
+    It 'is NOT a Fail when HealthStatus is 0 and DiskDrive status is OK (regression)' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'Good SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = 0; Temperature = 39; ReadErrorsUncorrected = 0; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 0; WriteErrorsCorrected = 0 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        $r = Get-PcHealthStorage
+        ($r.Status -ne 'Fail') | Should -BeTrue
+        $r.Status | Should -Be 'Ok'
+        ($r.Summary -match 'may be failing') | Should -BeFalse
+        $r.Detail | Should -Match 'Drive C:'
+        ($r.Detail -match 'C::') | Should -BeFalse
+        $r.Detail | Should -Match 'temperature: 39 C'
+        ($r.Detail -match 'temperature is unknown') | Should -BeFalse
+    }
+
     It 'treats null wear and temperature as unknown, and uncorrected errors as Warn' {
         Mock Get-PcCim {
             param($ClassName, $Filter, $Namespace, $Property)
@@ -454,14 +477,28 @@ Describe 'Windows and Startup (mocked)' {
         (Get-PcHealthWindows).Status | Should -Be 'Warn'
     }
 
-    It 'Startup is Warn with many startup programs' {
+    It 'Startup is Warn only above 25 unique programs (19 is fine)' {
         Mock Get-PcCim {
             param($ClassName, $Filter, $Namespace, $Property)
             $items = @()
-            foreach ($n in 1..20) { $items += [PSCustomObject]@{ Name = ('App' + $n) } }
+            foreach ($n in 1..30) { $items += [PSCustomObject]@{ Name = ('App' + $n) } }
             return $items
         }
         (Get-PcHealthStartup).Status | Should -Be 'Warn'
+    }
+
+    It 'Startup is Ok at 19 programs and dedupes repeated names' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            $items = @([PSCustomObject]@{ Name = 'OneDriveSetup' }, [PSCustomObject]@{ Name = 'OneDriveSetup' })
+            foreach ($n in 1..17) { $items += [PSCustomObject]@{ Name = ('App' + $n) } }
+            return $items
+        }
+        $r = Get-PcHealthStartup
+        $r.Status | Should -Be 'Ok'
+        $r.Detail | Should -Match 'Programs that start with Windows: 19\.'
+        $r.Detail | Should -Match 'Startup list: .*OneDriveSetup\.'
+        (($r.Detail -split 'OneDriveSetup').Count -eq 2) | Should -BeTrue
     }
 
     It 'Startup is Ok with few startup programs' {

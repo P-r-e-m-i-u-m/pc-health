@@ -93,8 +93,16 @@ function Invoke-PcHealthMain {
         foreach ($r in $results) {
             Write-Output (Format-PcCategoryLine $r)
             if ($Details -and -not [string]::IsNullOrWhiteSpace([string]$r.Detail)) {
-                foreach ($line in (Format-PcWrappedText -Text ([string]$r.Detail) -Width 79 -Indent '       ')) {
-                    Write-Output $line
+                # One detail per line: split on the joins built by
+                # New-PcResult so each item reads on its own line.
+                $detailItems = @(([string]$r.Detail) -split ' (?=[A-Z])' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                if ($detailItems.Count -le 1) { $detailItems = @([string]$r.Detail) }
+                foreach ($item in $detailItems) {
+                    $itemText = ([string]$item).Trim()
+                    if ($itemText -notmatch '[.!?]$') { $itemText += '.' }
+                    foreach ($line in (Format-PcWrappedText -Text $itemText -Width 79 -Indent '       ')) {
+                        Write-Output $line
+                    }
                 }
             }
         }

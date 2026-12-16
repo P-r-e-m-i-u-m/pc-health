@@ -386,11 +386,12 @@ function Get-PcHealthStorage {
         if (($null -ne $d.Size) -and ([double]$d.Size -gt 0)) {
             $pct = [double]$d.FreeSpace * 100.0 / [double]$d.Size
             if ($pct -lt $lowestPct) { $lowestPct = $pct }
-            $details += ('Drive {0}: {1} free of {2} ({3:N0}% free).' -f $d.DeviceID, (Format-PcBytes ([double]$d.FreeSpace)), (Format-PcBytes ([double]$d.Size)), $pct)
+            $details += ('Drive {0} {1} free of {2} ({3:N0}% free).' -f ([string]$d.DeviceID), (Format-PcBytes ([double]$d.FreeSpace)), (Format-PcBytes ([double]$d.Size)), $pct)
+            $details += ('Drive {0} has {1} free.' -f ([string]$d.DeviceID), (Format-PcBytes ([double]$d.FreeSpace)))
         }
     }
     if ($null -ne $sysDrive) {
-        $freeLine = ('System drive {0} has {1} free.' -f $sysDrive.DeviceID, (Format-PcBytes ([double]$sysDrive.FreeSpace)))
+        $freeLine = ('System drive {0} has {1} free.' -f ([string]$sysDrive.DeviceID), (Format-PcBytes ([double]$sysDrive.FreeSpace)))
         if (($null -ne $sysDrive.Size) -and ([double]$sysDrive.Size -gt 0)) {
             $sysPct = [double]$sysDrive.FreeSpace * 100.0 / [double]$sysDrive.Size
         }
@@ -494,20 +495,22 @@ function Get-PcHealthStorage {
         $details += 'Drive temperature is unknown.'
     }
     if ($counterSeen) {
+        $details += ('Uncorrected read errors: {0}.' -f $readUncorrected)
+        $details += ('Uncorrected write errors: {0}.' -f $writeUncorrected)
+        $details += ('Corrected read errors: {0}.' -f $readCorrected)
+        $details += ('Corrected write errors: {0}.' -f $writeCorrected)
         $details += ('Read and write errors: {0} read and {1} write could not be corrected; {2} read and {3} write were corrected.' -f $readUncorrected, $writeUncorrected, $readCorrected, $writeCorrected)
     }
     else {
         $details += 'Read and write error counts are unknown.'
     }
 
-    try {
-        $smart = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSStorageDriver_FailurePredictData')
-        if ($smart.Count -gt 0) {
-            $details += 'The drive reports warning data, but temperature and error counts in it have no clear units, so I leave those out.'
-        }
-    }
-    catch {
-        $details += 'Drive warning data is unknown on this PC.'
+    # FailurePredictData is intentionally not read here: its temperature
+    # and error bytes have no clear units. Temperature and errors come
+    # only from MSFT_StorageReliabilityCounter above, and are reported
+    # as unknown only when those values really are null.
+    if ($counterSeen -and $null -ne $tempMax) {
+        $details += ('Drive temperature from the reliability counter: {0:N0} C.' -f [double]$tempMax)
     }
     if ($predictUnknown -and $script:PcAdminDenied) {
         $details += 'Failure prediction was skipped because administrator rights were not given.'
@@ -642,7 +645,7 @@ function Get-PcHealthProcessor {
     }
     $details = @()
     $name = ConvertTo-PcSafeText ([string]$cpu.Name)
-    if (-not [string]::IsNullOrWhiteSpace($name)) { $details += ('Processor: ' + $name) }
+    if (-not [string]::IsNullOrWhiteSpace($name)) { $details += ('Processor: ' + $name + '.') }
     $load = $null
     try { if ($null -ne $cpu.LoadPercentage) { $load = [int]$cpu.LoadPercentage } } catch { $load = $null }
     if ($null -ne $load) { $details += ('Processor load just now: {0}%. This is a moment in time, so one high reading alone is not a fault.' -f $load) }
@@ -690,11 +693,11 @@ function Get-PcHealthGraphics {
     $oldestYears = 0.0
     $badStatus = $false
     foreach ($gpu in $gpus) {
-        $line = 'Graphics: ' + (ConvertTo-PcSafeText ([string]$gpu.Name))
-        if (-not [string]::IsNullOrWhiteSpace([string]$gpu.DriverVersion)) {
-            $line += (' - driver version {0}' -f (ConvertTo-PcSafeText ([string]$gpu.DriverVersion)))
-        }
+        $line = 'Graphics: ' + (ConvertTo-PcSafeText ([string]$gpu.Name)) + '.'
         $details += $line
+        if (-not [string]::IsNullOrWhiteSpace([string]$gpu.DriverVersion)) {
+            $details += ('Driver version: {0}.' -f (ConvertTo-PcSafeText ([string]$gpu.DriverVersion)))
+        }
         if (-not [string]::IsNullOrWhiteSpace([string]$gpu.Status) -and ([string]$gpu.Status -ne 'OK')) { $badStatus = $true }
         $driverDate = $null
         try { $driverDate = [datetime]$gpu.DriverDate } catch { $driverDate = $null }
@@ -1106,18 +1109,30 @@ function Get-PcHealthStartup {
     param([switch]$Deep)
     $items = @(Get-PcCim -ClassName 'Win32_StartupCommand')
     $details = @()
-    $details += ('Programs that start with Windows: {0}.' -f $items.Count)
+    # OneDrive sometimes registers twice (HKCU and HKLM). Count and
+    # list unique names so a duplicate doesn't inflate the total.
+    $nameSet = @{}
     $names = @()
     foreach ($i in $items) {
         $n = ConvertTo-PcSafeText ([string]$i.Name)
-        if (-not [string]::IsNullOrWhiteSpace($n)) { $names += $n }
+        if ([string]::IsNullOrWhiteSpace($n)) { continue }
+        $key = $n.ToLowerInvariant()
+        if (-not $nameSet.ContainsKey($key)) {
+            $nameSet[$key] = $true
+            $names += $n
+        }
+    }
+    $uniqueCount = $names.Count
+    $details += ('Programs that start with Windows: {0}.' -f $uniqueCount)
+    if ($uniqueCount -ne $items.Count) {
+        $details += ('Windows listed {0} startup entries, but some names appear twice, so I counted {1} unique programs.' -f $items.Count, $uniqueCount)
     }
     if ($names.Count -gt 0) {
         $show = $names
         if (-not $Deep) { $show = @($names | Select-Object -First 10) }
         $details += ('Startup list: ' + ($show -join ', ') + '.')
     }
-    if ($items.Count -gt 15) {
+    if ($uniqueCount -gt 25) {
         return (New-PcResult -Category 'Startup' -Status 'Warn' -Summary 'Many programs start with Windows. This can make startup slow.' -Detail $details -Advice 'Turn off startup apps you do not need right away, in Task Manager.')
     }
     return (New-PcResult -Category 'Startup' -Status 'Ok' -Summary 'Startup programs look fine.' -Detail $details)
@@ -1249,7 +1264,13 @@ function Format-PcReportText {
     foreach ($r in @($Results)) {
         $lines += (Format-PcCategoryLine $r)
         if (-not [string]::IsNullOrWhiteSpace([string]$r.Detail)) {
-            foreach ($line in (Format-PcWrappedText -Text ([string]$r.Detail) -Width 79 -Indent '       ')) { $lines += $line }
+            $detailItems = @(([string]$r.Detail) -split ' (?=[A-Z])' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($detailItems.Count -le 1) { $detailItems = @([string]$r.Detail) }
+            foreach ($item in $detailItems) {
+                $itemText = ([string]$item).Trim()
+                if ($itemText -notmatch '[.!?]$') { $itemText += '.' }
+                foreach ($line in (Format-PcWrappedText -Text $itemText -Width 79 -Indent '       ')) { $lines += $line }
+            }
         }
         if (-not [string]::IsNullOrWhiteSpace([string]$r.Advice)) {
             foreach ($line in (Format-PcWrappedText -Text ('To do: ' + [string]$r.Advice) -Width 79 -Indent '       ')) { $lines += $line }
@@ -1405,8 +1426,16 @@ function Invoke-PcHealthMain {
         foreach ($r in $results) {
             Write-Output (Format-PcCategoryLine $r)
             if ($Details -and -not [string]::IsNullOrWhiteSpace([string]$r.Detail)) {
-                foreach ($line in (Format-PcWrappedText -Text ([string]$r.Detail) -Width 79 -Indent '       ')) {
-                    Write-Output $line
+                # One detail per line: split on the joins built by
+                # New-PcResult so each item reads on its own line.
+                $detailItems = @(([string]$r.Detail) -split ' (?=[A-Z])' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                if ($detailItems.Count -le 1) { $detailItems = @([string]$r.Detail) }
+                foreach ($item in $detailItems) {
+                    $itemText = ([string]$item).Trim()
+                    if ($itemText -notmatch '[.!?]$') { $itemText += '.' }
+                    foreach ($line in (Format-PcWrappedText -Text $itemText -Width 79 -Indent '       ')) {
+                        Write-Output $line
+                    }
                 }
             }
         }

@@ -124,7 +124,13 @@ function Format-PcReportText {
     foreach ($r in @($Results)) {
         $lines += (Format-PcCategoryLine $r)
         if (-not [string]::IsNullOrWhiteSpace([string]$r.Detail)) {
-            foreach ($line in (Format-PcWrappedText -Text ([string]$r.Detail) -Width 79 -Indent '       ')) { $lines += $line }
+            $detailItems = @(([string]$r.Detail) -split ' (?=[A-Z])' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($detailItems.Count -le 1) { $detailItems = @([string]$r.Detail) }
+            foreach ($item in $detailItems) {
+                $itemText = ([string]$item).Trim()
+                if ($itemText -notmatch '[.!?]$') { $itemText += '.' }
+                foreach ($line in (Format-PcWrappedText -Text $itemText -Width 79 -Indent '       ')) { $lines += $line }
+            }
         }
         if (-not [string]::IsNullOrWhiteSpace([string]$r.Advice)) {
             foreach ($line in (Format-PcWrappedText -Text ('To do: ' + [string]$r.Advice) -Width 79 -Indent '       ')) { $lines += $line }

@@ -43,11 +43,12 @@ function Get-PcHealthStorage {
         if (($null -ne $d.Size) -and ([double]$d.Size -gt 0)) {
             $pct = [double]$d.FreeSpace * 100.0 / [double]$d.Size
             if ($pct -lt $lowestPct) { $lowestPct = $pct }
-            $details += ('Drive {0}: {1} free of {2} ({3:N0}% free).' -f $d.DeviceID, (Format-PcBytes ([double]$d.FreeSpace)), (Format-PcBytes ([double]$d.Size)), $pct)
+            $details += ('Drive {0} {1} free of {2} ({3:N0}% free).' -f ([string]$d.DeviceID), (Format-PcBytes ([double]$d.FreeSpace)), (Format-PcBytes ([double]$d.Size)), $pct)
+            $details += ('Drive {0} has {1} free.' -f ([string]$d.DeviceID), (Format-PcBytes ([double]$d.FreeSpace)))
         }
     }
     if ($null -ne $sysDrive) {
-        $freeLine = ('System drive {0} has {1} free.' -f $sysDrive.DeviceID, (Format-PcBytes ([double]$sysDrive.FreeSpace)))
+        $freeLine = ('System drive {0} has {1} free.' -f ([string]$sysDrive.DeviceID), (Format-PcBytes ([double]$sysDrive.FreeSpace)))
         if (($null -ne $sysDrive.Size) -and ([double]$sysDrive.Size -gt 0)) {
             $sysPct = [double]$sysDrive.FreeSpace * 100.0 / [double]$sysDrive.Size
         }
@@ -151,20 +152,22 @@ function Get-PcHealthStorage {
         $details += 'Drive temperature is unknown.'
     }
     if ($counterSeen) {
+        $details += ('Uncorrected read errors: {0}.' -f $readUncorrected)
+        $details += ('Uncorrected write errors: {0}.' -f $writeUncorrected)
+        $details += ('Corrected read errors: {0}.' -f $readCorrected)
+        $details += ('Corrected write errors: {0}.' -f $writeCorrected)
         $details += ('Read and write errors: {0} read and {1} write could not be corrected; {2} read and {3} write were corrected.' -f $readUncorrected, $writeUncorrected, $readCorrected, $writeCorrected)
     }
     else {
         $details += 'Read and write error counts are unknown.'
     }
 
-    try {
-        $smart = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSStorageDriver_FailurePredictData')
-        if ($smart.Count -gt 0) {
-            $details += 'The drive reports warning data, but temperature and error counts in it have no clear units, so I leave those out.'
-        }
-    }
-    catch {
-        $details += 'Drive warning data is unknown on this PC.'
+    # FailurePredictData is intentionally not read here: its temperature
+    # and error bytes have no clear units. Temperature and errors come
+    # only from MSFT_StorageReliabilityCounter above, and are reported
+    # as unknown only when those values really are null.
+    if ($counterSeen -and $null -ne $tempMax) {
+        $details += ('Drive temperature from the reliability counter: {0:N0} C.' -f [double]$tempMax)
     }
     if ($predictUnknown -and $script:PcAdminDenied) {
         $details += 'Failure prediction was skipped because administrator rights were not given.'
