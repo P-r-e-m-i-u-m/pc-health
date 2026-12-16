@@ -6,8 +6,8 @@ function Get-PcDiskEventCount7Days {
     $all = @()
     foreach ($provider in @('disk', 'Ntfs', 'stornvme', 'storahci')) {
         try {
-            $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $provider; StartTime = $start; Level = 1, 2, 3 } -MaxEvents 100 -ErrorAction Stop)
-            $all += @($events)
+            $rawEvents = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $provider; StartTime = $start; Level = 1, 2, 3 } -MaxEvents 100 -ErrorAction Stop
+            foreach ($ev in @($rawEvents)) { if ($null -ne $ev) { $all += $ev } }
         }
         catch {
             $msg = ''

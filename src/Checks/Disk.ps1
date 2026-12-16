@@ -113,10 +113,10 @@ function Get-PcHealthStorage {
         $counters = @(Get-PcCim -Namespace 'root\Microsoft\Windows\Storage' -ClassName 'MSFT_StorageReliabilityCounter')
         foreach ($c in $counters) {
             $counterSeen = $true
-            if ($null -eq $readUncorrected) { $readUncorrected = 0 }
-            if ($null -eq $writeUncorrected) { $writeUncorrected = 0 }
-            if ($null -eq $readCorrected) { $readCorrected = 0 }
-            if ($null -eq $writeCorrected) { $writeCorrected = 0 }
+            if ($null -eq $readUncorrected -and $null -ne $c.ReadErrorsUncorrected) { $readUncorrected = 0 }
+            if ($null -eq $writeUncorrected -and $null -ne $c.WriteErrorsUncorrected) { $writeUncorrected = 0 }
+            if ($null -eq $readCorrected -and $null -ne $c.ReadErrorsCorrected) { $readCorrected = 0 }
+            if ($null -eq $writeCorrected -and $null -ne $c.WriteErrorsCorrected) { $writeCorrected = 0 }
             try {
                 if ($null -ne $c.Wear) {
                     $w = [double]$c.Wear
