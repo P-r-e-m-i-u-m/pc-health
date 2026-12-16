@@ -76,7 +76,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Summary | Should -Match 'healthy'
@@ -94,7 +94,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Fail'
         $r.Advice | Should -Be 'Back up your files today.'
@@ -113,7 +113,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @([PSCustomObject]@{ Name = 'Ollama models'; Bytes = [double](30 * 1073741824) }) }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Fail'
         $r.Advice | Should -Match 'Ollama models'
@@ -133,7 +133,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
         $r.Summary | Should -Be 'A drive is getting full.'
@@ -160,7 +160,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         (Get-PcHealthStorage).Status | Should -Be $Exp
     }
 
@@ -177,7 +177,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
         ($r.Summary -match 'may be failing') | Should -BeFalse
@@ -200,7 +200,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Summary | Should -Be 'Drive is healthy. 100% life left. 39 C.'
@@ -223,7 +223,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $warned = Get-PcHealthStorage
         $warned.Status | Should -Be 'Warn'
         $warned.Detail | Should -Match 'life left: about 15%'
@@ -249,7 +249,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         (Get-PcHealthStorage).Status | Should -Be 'Warn'
         $script:MockTemp = 75
         (Get-PcHealthStorage).Status | Should -Be 'Fail'
@@ -269,7 +269,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         ($r.Status -ne 'Fail') | Should -BeTrue
         $r.Status | Should -Be 'Ok'
@@ -294,7 +294,7 @@ Describe 'Storage check (mocked)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
         $r.Detail | Should -Match 'life left is unknown'
@@ -766,7 +766,7 @@ Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
         Mock Get-PcNvmeHealth { return $null }
-        Mock Get-PhysicalDisk { return @() }
+        function Get-PhysicalDisk { return @() }
         Mock Get-PcNvmeHealth {
             return [PSCustomObject]@{ CriticalWarning = 1; TemperatureC = 40; AvailableSpare = 90; SpareThreshold = 10; PercentageUsed = 5; TotalWrittenTB = 1.0; PowerOnHours = 100; UnsafeShutdowns = 0; MediaErrors = 0 }
         }
