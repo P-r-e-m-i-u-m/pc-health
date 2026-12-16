@@ -330,6 +330,37 @@ Describe 'Windows and Startup (mocked)' {
     }
 }
 
+Describe 'Admin relaunch (mocked Start-Process)' {
+    # The real elevation path cannot run in CI: the runner is already
+    # admin and there is no interactive UAC prompt there. So these
+    # tests mock Test-PcIsAdmin as $false and mock Start-Process, and
+    # only check the shape of the launch: never -Verb RunAs together
+    # with a -RedirectStandard* parameter (those are different
+    # parameter sets and Start-Process throws), and the real exit
+    # code of the elevated process is returned, not forced to 0.
+    It 'never passes -Verb together with a Redirect parameter' {
+        Mock Test-PcIsAdmin { return $false }
+        Mock Start-Process {
+            param($FilePath, $ArgumentList, $Verb, $Wait, $PassThru, $ErrorAction)
+            $script:LaunchBound = @{}
+            foreach ($key in $PSBoundParameters.Keys) { $script:LaunchBound[$key] = $PSBoundParameters[$key] }
+            $script:LaunchEnv = $env:PCH_ELEVATED_RELAUNCH
+            $fake = [PSCustomObject]@{ ExitCode = 2 }
+            $fake | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { }
+            return $fake
+        }
+        $code = Invoke-PcHealthMain
+        $code | Should -Be 2
+        $script:LaunchBound.Verb | Should -Be 'RunAs'
+        $script:LaunchBound.ContainsKey('RedirectStandardOutput') | Should -BeFalse
+        $script:LaunchBound.ContainsKey('RedirectStandardError') | Should -BeFalse
+        $script:LaunchBound.ContainsKey('RedirectStandardInput') | Should -BeFalse
+        $script:LaunchBound.ArgumentList | Should -Match '-File'
+        $script:LaunchEnv | Should -Be '1'
+        [string]::IsNullOrEmpty([string]$env:PCH_ELEVATED_RELAUNCH) | Should -BeTrue
+    }
+}
+
 Describe 'Scoring, verdict, and output format' {
     It 'scores 100 when all Ok and clamps at 0' {
         $ok = @((New-PcResult -Category 'A' -Status 'Ok' -Summary 'fine'))
@@ -377,6 +408,13 @@ Describe 'Scoring, verdict, and output format' {
         $parsed.Score | Should -Be 96
         @($parsed.Results).Count | Should -Be 2
         $parsed.Results[1].Advice | Should -Be 'Fix it.'
+    }
+
+    It 'Write-PcReportFile writes the report to the path given' {
+        $path = Join-Path $TestDrive 'pchealth-report.txt'
+        $written = Write-PcReportFile -Text 'hello report' -Path $path
+        $written | Should -Be $path
+        (Get-Content -LiteralPath $path -Raw) | Should -Match 'hello report'
     }
 
     It 'report text contains verdict, checks, and WHAT TO DO' {

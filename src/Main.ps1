@@ -18,8 +18,6 @@ function Invoke-PcHealthMain {
     $isAdmin = Test-PcIsAdmin
     if ((-not $NoAdmin) -and (-not $isAdmin) -and (-not $Json)) {
         $elevatedCode = $null
-        $elevatedOut = Join-Path $env:TEMP ('pchealth-elevated-{0}.txt' -f [guid]::NewGuid().ToString('N'))
-        $elevatedErr = Join-Path $env:TEMP ('pchealth-elevated-{0}.err.txt' -f [guid]::NewGuid().ToString('N'))
         $exePath = ''
         try { $exePath = (Get-Process -Id $PID).Path } catch { $exePath = '' }
         if ([string]::IsNullOrWhiteSpace($exePath)) { $exePath = 'powershell.exe' }
@@ -29,37 +27,24 @@ function Invoke-PcHealthMain {
         if ($Report) { $argParts += '-Report' }
         if ($NoNetwork) { $argParts += '-NoNetwork' }
         $argString = ($argParts -join ' ')
-        Write-Output 'Asking for administrator rights... a new window may open.'
+        Write-Output 'A new window will open with your results.'
         try {
-            $proc = Start-Process -FilePath $exePath -ArgumentList $argString -Verb RunAs -Wait -PassThru -RedirectStandardOutput $elevatedOut -RedirectStandardError $elevatedErr -ErrorAction Stop
+            # The elevated copy sees this flag and waits for Enter before
+            # closing, so the results stay on screen. Its exit code is
+            # still the real one. Note: Start-Process cannot combine
+            # -Verb RunAs with the -RedirectStandard* parameters, so the
+            # elevated window shows the output itself.
+            $env:PCH_ELEVATED_RELAUNCH = '1'
+            $proc = Start-Process -FilePath $exePath -ArgumentList $argString -Verb RunAs -Wait -PassThru -ErrorAction Stop
             try { $proc.WaitForExit() } catch { }
             $elevatedCode = $proc.ExitCode
-            if (Test-Path -LiteralPath $elevatedOut) {
-                $captured = Get-Content -LiteralPath $elevatedOut -Raw -ErrorAction SilentlyContinue
-                if (-not [string]::IsNullOrWhiteSpace([string]$captured)) { Write-Output ([string]$captured).TrimEnd() }
-            }
         }
         catch {
-            # Some Windows setups reject redirected elevated processes.
-            # Fall back to an elevated window that stays open to read.
-            try {
-                $fallbackArgs = '-NoProfile -NoExit -ExecutionPolicy Bypass -File ' + (ConvertTo-PcQuotedArg ([string]$PSCommandPath))
-                if ($Details) { $fallbackArgs += ' -Details' }
-                if ($Deep) { $fallbackArgs += ' -Deep' }
-                if ($Report) { $fallbackArgs += ' -Report' }
-                if ($NoNetwork) { $fallbackArgs += ' -NoNetwork' }
-                $proc2 = Start-Process -FilePath $exePath -ArgumentList $fallbackArgs -Verb RunAs -Wait -PassThru -ErrorAction Stop
-                try { $proc2.WaitForExit() } catch { }
-                $elevatedCode = 0
-            }
-            catch {
-                $elevatedCode = $null
-                $script:PcAdminDenied = $true
-            }
+            $elevatedCode = $null
+            $script:PcAdminDenied = $true
         }
         finally {
-            try { if (Test-Path -LiteralPath $elevatedOut) { Remove-Item -LiteralPath $elevatedOut -Force -ErrorAction SilentlyContinue } } catch { }
-            try { if (Test-Path -LiteralPath $elevatedErr) { Remove-Item -LiteralPath $elevatedErr -Force -ErrorAction SilentlyContinue } } catch { }
+            try { Remove-Item -LiteralPath 'Env:\PCH_ELEVATED_RELAUNCH' -ErrorAction SilentlyContinue } catch { }
         }
         if ($null -ne $elevatedCode) { return [int]$elevatedCode }
         $isAdmin = Test-PcIsAdmin
@@ -130,7 +115,7 @@ function Invoke-PcHealthMain {
                 Write-Output ('Report saved to: ' + $reportPath)
             }
             else {
-                Write-Output 'Report could not be saved in this folder.'
+                Write-Output 'Report could not be saved on your Desktop.'
             }
         }
         if ($script:PcAdminDenied) {
@@ -150,5 +135,12 @@ if ($MyInvocation.InvocationName -ne '.') {
     $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
+    if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {
+        try {
+            Write-Output ''
+            $null = Read-Host 'Press Enter to close this window'
+        }
+        catch { }
+    }
     exit $guardResult.ExitCode
 }

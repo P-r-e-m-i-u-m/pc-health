@@ -39,7 +39,7 @@ It looks at your drives (health warnings, free space, and the big folders AI too
 
 ## Is it safe?
 
-It only reads things. It doesn't change settings, delete files, install or remove programs, or send data anywhere. Windows 10 and 11, PowerShell 5.1 or 7.
+It only reads things. It doesn't change settings, delete files, install or remove programs, or send data anywhere. The SHA256 check catches a broken or half-downloaded file, but it can't protect you if someone changes the repo itself. You can read every line of `install.ps1` and `pchealth.ps1` before running anything, and I'd encourage you to. Windows 10 and 11, PowerShell 5.1 or 7.
 
 It asks for admin because a couple of checks need it (drive failure prediction is the main one). Click No and it carries on anyway, those checks just show as Skipped.
 

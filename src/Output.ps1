@@ -141,7 +141,9 @@ function Write-PcReportFile {
         [string]$Path = ''
     )
     if ([string]::IsNullOrWhiteSpace($Path)) {
-        $Path = Join-Path (Get-Location).Path 'pchealth-report.txt'
+        $desktop = [Environment]::GetFolderPath('Desktop')
+        if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = (Get-Location).Path }
+        $Path = Join-Path $desktop 'pchealth-report.txt'
     }
     $dir = Split-Path -Parent $Path
     if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir)) {
@@ -161,7 +163,7 @@ function Show-PcHelpText {
         '  -Details     Show more detail for every check',
         '  -Deep        Do slower, deeper checks',
         '  -Json        Print the result as JSON',
-        '  -Report      Save pchealth-report.txt in this folder',
+        '  -Report      Save the report to your Desktop',
         '  -NoAdmin     Do not ask for administrator rights',
         '  -NoNetwork   Skip the internet check',
         '  -Help        Show this help',

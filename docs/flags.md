@@ -6,7 +6,7 @@ Mostly you just run `pchealth` and read the answer. These are for when you want 
 pchealth -Details    # show the numbers behind each line
 pchealth -Deep       # slower. Also measures Downloads and Temp, and looks back 90 days for crashes instead of 30
 pchealth -Json       # print JSON instead of the plain answer
-pchealth -Report     # also save pchealth-report.txt in the current folder
+pchealth -Report     # also save the report to your Desktop
 pchealth -NoAdmin    # don't ask for admin rights (a few checks get skipped)
 pchealth -NoNetwork  # skip the internet check
 pchealth -Help       # show the short help

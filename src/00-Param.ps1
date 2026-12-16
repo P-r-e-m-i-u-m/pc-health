@@ -16,7 +16,7 @@
     Prints the result as JSON for other programs.
 
 .PARAMETER Report
-    Also saves a text report file named pchealth-report.txt.
+    Also saves the report as pchealth-report.txt on your Desktop.
 
 .PARAMETER NoAdmin
     Does not ask for administrator rights. Some checks are skipped.
