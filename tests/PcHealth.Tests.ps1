@@ -491,7 +491,7 @@ Describe 'Windows and Startup (mocked)' {
         Mock Get-PcCim {
             param($ClassName, $Filter, $Namespace, $Property)
             $items = @([PSCustomObject]@{ Name = 'OneDriveSetup' }, [PSCustomObject]@{ Name = 'OneDriveSetup' })
-            foreach ($n in 1..17) { $items += [PSCustomObject]@{ Name = ('App' + $n) } }
+            foreach ($n in 1..18) { $items += [PSCustomObject]@{ Name = ('App' + $n) } }
             return $items
         }
         $r = Get-PcHealthStartup
