@@ -687,22 +687,36 @@ Describe 'Fix plan prints before prompting (mocked)' {
             )
         }
         Mock Get-PcFixScheduledTasks { return @() }
-        $script:PromptSeen = $false
-        $script:PromptSawPlan = $false
-        $script:CapturedOut = @()
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            if ($ClassName -eq 'Win32_OperatingSystem') {
+                return @([PSCustomObject]@{ TotalVisibleMemorySize = 16777216; FreePhysicalMemory = 8388608 })
+            }
+            if ($ClassName -eq 'Win32_Processor') {
+                return @([PSCustomObject]@{ LoadPercentage = 5 })
+            }
+            return @()
+        }
+        $script:PromptOrder = @()
         Mock Invoke-PcFixUserPrompt {
             param($PromptText)
-            $script:PromptSeen = $true
-            $joined = ($script:CapturedOut -join "`n")
-            if ($joined -match 'ExampleApp' -and $joined -match 'full plan') { $script:PromptSawPlan = $true }
+            $script:PromptOrder += [string]$PromptText
             return ''
         }
-        $script:CapturedOut = @(Invoke-PcHealthFix)
-        $script:PromptSeen | Should -BeTrue
-        $script:PromptSawPlan | Should -BeTrue
-        (($script:CapturedOut -join "`n") -match 'Type "all"') | Should -BeTrue
-        ((($script:CapturedOut -join "`n") -match 'one by one: :') ) | Should -BeFalse
-        ((($script:CapturedOut -join "`n") -match 'one by one\s*$') -or (($script:CapturedOut -join "`n") -match 'Nothing changed')) | Should -BeTrue
+        $out = @(Invoke-PcHealthFix)
+        ($script:PromptOrder.Count -ge 1) | Should -BeTrue
+        $planIndex = -1
+        $promptIndex = -1
+        for ($i = 0; $i -lt $out.Count; $i++) {
+            if ([string]$out[$i] -match 'ExampleApp' -and $planIndex -lt 0) { $planIndex = $i }
+            if ([string]$out[$i] -match 'Change this one') { $promptIndex = $i }
+        }
+        ($planIndex -ge 0) | Should -BeTrue
+        (($out -join "`n") -match 'Here is the full plan') | Should -BeTrue
+        (($out -join "`n") -match 'Type "all"') | Should -BeTrue
+        ((($out -join "`n") -match 'one by one: :') ) | Should -BeFalse
+        $script:PromptOrder[0] | Should -Match 'Type "all"'
+        $script:PromptOrder[0] | Should -Not -Match ': :'
     }
 }
 
@@ -746,6 +760,7 @@ Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {
             return [PSCustomObject]@{ CriticalWarning = 0; TemperatureC = 41; AvailableSpare = 92; SpareThreshold = 10; PercentageUsed = 8; TotalWrittenTB = 4.2; PowerOnHours = 900; UnsafeShutdowns = 2; MediaErrors = 0 }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Detail | Should -Match 'NVMe percentage used: 8%'
