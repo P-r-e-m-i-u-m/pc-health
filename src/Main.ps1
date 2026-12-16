@@ -10,8 +10,13 @@ function Invoke-PcHealthMain {
         [switch]$NoNetwork,
         [switch]$Help,
         [switch]$Fix,
-        [switch]$Undo
+        [switch]$Undo,
+        [switch]$Version
     )
+    if ($Version) {
+        Write-Output ('pc-health ' + $script:PcHealthVersion)
+        return 0
+    }
     if ($Help) {
         Show-PcHelpText
         return 0
@@ -77,7 +82,7 @@ function Invoke-PcHealthMain {
     $more += Invoke-PcSafeCheck -Category 'Windows' -Check { Get-PcHealthWindows }
     $more += Invoke-PcSafeCheck -Category 'Startup' -Check { Get-PcHealthStartup -Deep:$Deep }
     $more += Invoke-PcSafeCheck -Category 'Disk errors' -Check { Get-PcHealthDiskErrors }
-    $more += Invoke-PcSafeCheck -Category 'Top writers' -Check { Get-PcHealthTopWriters }
+    $more += Invoke-PcSafeCheck -Category 'I/O writes since startup (can include non-disk activity)' -Check { Get-PcHealthTopWriters }
     $more += Invoke-PcSafeCheck -Category 'Last restart' -Check { Get-PcHealthLastRestart }
     $more += Invoke-PcSafeCheck -Category 'GPU temp' -Check { Get-PcHealthGpuTemp }
     $results = @($results + $more)
@@ -105,14 +110,11 @@ function Invoke-PcHealthMain {
         foreach ($r in $results) {
             Write-Output (Format-PcCategoryLine $r)
             if ($Details -and -not [string]::IsNullOrWhiteSpace([string]$r.Detail)) {
-                # One detail per line: split on the joins built by
-                # New-PcResult so each item reads on its own line.
-                $detailItems = @(([string]$r.Detail) -split ' (?=[A-Z])' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-                if ($detailItems.Count -le 1) { $detailItems = @([string]$r.Detail) }
+                # One detail per line. Split only on ". " followed by a
+                # capital, never inside decimals like 82.1. Wrap at 80.
+                $detailItems = @(Split-PcDetailSentences -Text ([string]$r.Detail))
                 foreach ($item in $detailItems) {
-                    $itemText = ([string]$item).Trim()
-                    if ($itemText -notmatch '[.!?]$') { $itemText += '.' }
-                    foreach ($line in (Format-PcWrappedText -Text $itemText -Width 79 -Indent '       ')) {
+                    foreach ($line in (Format-PcWrappedText -Text $item -Width 80 -Indent '       ')) {
                         Write-Output $line
                     }
                 }
@@ -152,7 +154,7 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo)
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
     if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {

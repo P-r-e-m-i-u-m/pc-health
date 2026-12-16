@@ -220,6 +220,38 @@ function Get-PcKnownSpaceUsers {
     return @($results | Sort-Object -Property Bytes -Descending)
 }
 
+function Split-PcDetailSentences {
+    # Split detail text into sentences on ". " + capital only, so
+    # decimals like 82.1 stay inside one sentence. Each result ends
+    # with a single period.
+    param([AllowNull()][AllowEmptyString()][string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
+    $clean = ConvertTo-PcSafeText $Text
+    $parts = @()
+    $current = ''
+    $i = 0
+    while ($i -lt $clean.Length) {
+        $ch = $clean[$i]
+        $current += $ch
+        if ($ch -eq '.' -and $i + 2 -lt $clean.Length -and $clean[$i + 1] -eq ' ' -and ([char]::IsUpper($clean[$i + 2]))) {
+            $parts += $current.Trim()
+            $current = ''
+            $i += 2
+            continue
+        }
+        $i++
+    }
+    if (-not [string]::IsNullOrWhiteSpace($current)) { $parts += $current.Trim() }
+    $out = @()
+    foreach ($p in $parts) {
+        $t = ([string]$p).Trim()
+        if ($t -notmatch '[.!?]$') { $t += '.' }
+        if (-not [string]::IsNullOrWhiteSpace($t)) { $out += $t }
+    }
+    if ($out.Count -eq 0) { $out += '.' }
+    return $out
+}
+
 function Format-PcWrappedText {
     param(
         [Parameter(Mandatory = $true)][string]$Text,

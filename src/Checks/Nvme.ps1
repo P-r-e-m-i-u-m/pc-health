@@ -120,17 +120,29 @@ function ConvertFrom-PcNvme128 {
 
 function Get-PcNvmeHealth {
     # Tries physical drives 0..7. Returns the first good healthy NVMe
-    # drive found; if none work, $null (caller shows Skipped).
+    # drive found. Records the last failure reason for the caller so
+    # -Details can always show one NVMe line, values or a skip reason.
     foreach ($index in 0..7) {
         try {
             $raw = Invoke-PcNvmeHealthLogRaw -PhysicalDriveIndex $index
             if (($null -ne $raw) -and ($raw.Length -ge 512)) {
-                return (ConvertFrom-PcNvmeHealthLog -Bytes ([byte[]]$raw))
+                $info = ConvertFrom-PcNvmeHealthLog -Bytes ([byte[]]$raw)
+                $script:PcNvmeLastError = ''
+                return $info
             }
+            $script:PcNvmeLastError = 'No NVMe log data was returned.'
         }
         catch {
-            # Not an NVMe drive, no permission, or no such drive. Try next.
+            $msg = ''
+            $typeName = ''
+            try { $typeName = $_.Exception.GetType().Name } catch { $typeName = 'Error' }
+            try { $msg = ConvertTo-PcSafeText $_.Exception.Message } catch { $msg = '' }
+            if ([string]::IsNullOrWhiteSpace($msg)) { $msg = 'query failed' }
+            $script:PcNvmeLastError = ($typeName + ': ' + $msg)
         }
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$script:PcNvmeLastError)) {
+        $script:PcNvmeLastError = 'No NVMe drive was found.'
     }
     return $null
 }

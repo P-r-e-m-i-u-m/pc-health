@@ -644,6 +644,55 @@ Describe 'Scoring, verdict, and output format' {
         $lines[0] | Should -Match '^pc-health - plain words PC health check \(version '
         $lines[1] | Should -Be ''
     }
+
+    It 'detail sentences keep decimals in one sentence, wrapped not word-per-line' {
+        $input = 'Drive C: 82.1 GB free of 474.7 GB (17% free). Drive D: 10.5 GB free.'
+        $parts = @(Split-PcDetailSentences -Text $input)
+        $parts.Count | Should -Be 2
+        $parts[0] | Should -Be 'Drive C: 82.1 GB free of 474.7 GB (17% free).'
+        $wrapped = @(Format-PcWrappedText -Text $parts[0] -Width 80 -Indent '       ')
+        ( ($wrapped -join ' ') -match '82\.1' ) | Should -BeTrue
+        foreach ($line in $wrapped) { ($line.Length -le 80) | Should -BeTrue }
+        ($wrapped.Count -lt 5) | Should -BeTrue
+    }
+
+    It 'cpu percent math uses elapsed and cores, over 100 is unknown' {
+        (ConvertTo-PcCpuPercent -DeltaSeconds 5 -ElapsedSeconds 10 -Cores 10) | Should -Be 5
+        (ConvertTo-PcCpuPercent -DeltaSeconds 100 -ElapsedSeconds 10 -Cores 1) | Should -Be $null
+        (ConvertTo-PcCpuPercent -DeltaSeconds 5 -ElapsedSeconds 0 -Cores 4) | Should -Be $null
+    }
+
+    It '-Version prints the version' {
+        $out = @(Invoke-PcHealthMain -Version)
+        (($out -join ' ') -match 'pc-health 1\.1\.1') | Should -BeTrue
+    }
+}
+
+Describe 'Fix plan prints before prompting (mocked)' {
+    It 'full plan text appears before the first prompt' {
+        Mock Get-PcFixPlan {
+            return @(
+                [PSCustomObject]@{ Key = 'startup:Run:ExampleApp'; Kind = 'Startup entry (Run key)'; Name = 'ExampleApp'; Action = 'Disable startup'; DefaultYes = $false; Why = 'Test reason.'; RamNow = '12 MB of RAM now'; Source = 'Run'; ApprovedPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'; ValueName = 'ExampleApp'; OldApprovedHex = $null; ServiceName = $null; OldStartType = $null; ProcessNameTotal = $null }
+            )
+        }
+        Mock Get-PcFixScheduledTasks { return @() }
+        $script:PromptSeen = $false
+        $script:PromptSawPlan = $false
+        $script:CapturedOut = @()
+        Mock Invoke-PcFixUserPrompt {
+            param($PromptText)
+            $script:PromptSeen = $true
+            $joined = ($script:CapturedOut -join "`n")
+            if ($joined -match 'ExampleApp' -and $joined -match 'full plan') { $script:PromptSawPlan = $true }
+            return ''
+        }
+        $script:CapturedOut = @(Invoke-PcHealthFix)
+        $script:PromptSeen | Should -BeTrue
+        $script:PromptSawPlan | Should -BeTrue
+        (($script:CapturedOut -join "`n") -match 'Type "all"') | Should -BeTrue
+        ((($script:CapturedOut -join "`n") -match 'one by one: :') ) | Should -BeFalse
+        ((($script:CapturedOut -join "`n") -match 'one by one\s*$') -or (($script:CapturedOut -join "`n") -match 'Nothing changed')) | Should -BeTrue
+    }
 }
 
 Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {

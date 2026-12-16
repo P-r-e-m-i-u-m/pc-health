@@ -43,21 +43,49 @@ function Get-PcLastRestartDays {
     return ([datetime]::Now - $lastBoot).TotalDays
 }
 
+function ConvertTo-PcCpuPercent {
+    # delta CPU seconds / elapsed seconds / cores * 100. Above 100
+    # means clock or identity mismatch, so it is unknown, not a number.
+    param(
+        [double]$DeltaSeconds,
+        [double]$ElapsedSeconds,
+        [int]$Cores
+    )
+    if ($ElapsedSeconds -le 0 -or $Cores -lt 1 -or $DeltaSeconds -lt 0) { return $null }
+    $pct = ($DeltaSeconds / $ElapsedSeconds / $Cores) * 100.0
+    if ($pct -gt 100) { return $null }
+    return $pct
+}
+
 function Get-PcCpuSample10s {
-    # Read-only 10 second per-process CPU sample via CPU-time deltas.
+    # Read-only 10 second per-process CPU sample. Matches each
+    # process by Id and StartTime across both snapshots.
+    $cores = 1
+    try { $cores = [int]$env:NUMBER_OF_PROCESSORS } catch { $cores = 1 }
+    if ($cores -lt 1) { $cores = 1 }
     $before = @{}
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
-        try { $before[[string]$p.ProcessName] = [double]$p.CPU } catch { }
+        try {
+            $key = ([string]$p.Id) + '|' + ([string]$p.StartTime.Ticks)
+            $before[$key] = [double]$p.CPU
+        }
+        catch { }
     }
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Seconds 10
+    $watch.Stop()
+    $elapsed = $watch.Elapsed.TotalSeconds
     $rows = @()
     foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
         try {
-            $name = [string]$p.ProcessName
-            if (-not $before.ContainsKey($name)) { continue }
-            $delta = [double]$p.CPU - [double]$before[$name]
+            $key = ([string]$p.Id) + '|' + ([string]$p.StartTime.Ticks)
+            if (-not $before.ContainsKey($key)) { continue }
+            $delta = [double]$p.CPU - [double]$before[$key]
             if ($delta -le 0) { continue }
-            $rows += [PSCustomObject]@{ Name = $name; Percent = ($delta / 10.0 * 100.0) }
+            $pct = ConvertTo-PcCpuPercent -DeltaSeconds $delta -ElapsedSeconds $elapsed -Cores $cores
+            if ($null -eq $pct) { continue }
+            if ($pct -le 5) { continue }
+            $rows += [PSCustomObject]@{ Name = [string]$p.ProcessName; Percent = [double]$pct }
         }
         catch { }
     }
@@ -79,7 +107,7 @@ function Get-PcHealthDiskErrors {
 function Get-PcHealthTopWriters {
     $writers = @(Get-PcTopWriters -Count 5)
     if ($writers.Count -eq 0) {
-        return (New-PcResult -Category 'Top writers' -Status 'Skipped' -Summary 'Skipped - no process data was found.')
+        return (New-PcResult -Category 'I/O writes since startup (can include non-disk activity)' -Status 'Skipped' -Summary 'Skipped - no process data was found.')
     }
     $details = @()
     $rank = 0
@@ -92,7 +120,7 @@ function Get-PcHealthTopWriters {
     if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
         $advice = 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
     }
-    return (New-PcResult -Category 'Top writers' -Status 'Ok' -Summary 'Top writers since startup are listed in Details.' -Detail $details -Advice $advice -Penalty 0)
+    return (New-PcResult -Category 'I/O writes since startup (can include non-disk activity)' -Status 'Ok' -Summary 'I/O writes since startup are listed in Details.' -Detail $details -Advice $advice -Penalty 0)
 }
 
 function Get-PcHealthLastRestart {

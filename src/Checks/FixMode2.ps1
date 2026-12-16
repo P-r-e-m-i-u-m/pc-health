@@ -200,11 +200,25 @@ function Invoke-PcHealthFix {
         Write-Output ''
     }
 
+    Write-Output 'Here is the full plan. Read it before you answer anything.'
+    Write-Output ''
+    $number = 0
+    foreach ($item in $plan) {
+        $number++
+        $ramPart = ''
+        if (-not [string]::IsNullOrWhiteSpace([string]$item.RamNow)) {
+            $ramPart = ' - RAM now: ' + [string]$item.RamNow
+        }
+        Write-Output ('{0}. {1} - will {2} - {3}{4}' -f $number, $item.Name, $item.Action, $item.Why, $ramPart)
+    }
+    Write-Output ''
+
     $safeGroup = @($plan | Where-Object { $_.Action -eq 'Disable startup' -or $_.Action -eq 'Set Manual and stop' })
     $chosenKeys = @{}
+    $planPrinted = $true
     if ($safeGroup.Count -gt 0) {
-        $answer = Invoke-PcFixUserPrompt ('Type "all" to change the {0} safe items below, or press Enter to pick one by one: ' -f $safeGroup.Count)
-        if (([string]$answer).Trim().ToLowerInvariant() -eq 'all') {
+        $answer = Invoke-PcFixUserPrompt ('Type "all" to change the {0} safe items above, or press Enter to pick one by one' -f $safeGroup.Count)
+        if ($planPrinted -and (([string]$answer).Trim().ToLowerInvariant() -eq 'all')) {
             foreach ($item in $safeGroup) { $chosenKeys[[string]$item.Key] = $true }
         }
     }

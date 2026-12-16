@@ -109,8 +109,32 @@ function Get-PcHealthStorage {
     $readCorrected = $null
     $writeCorrected = $null
     $counterSeen = $false
+    $counters = @()
+    # Main source: the Storage cmdlets reach the counter through the
+    # PhysicalDisk association. A bare CIM class query often returns
+    # nothing on real machines. Direct CIM stays as a fallback below.
     try {
-        $counters = @(Get-PcCim -Namespace 'root\Microsoft\Windows\Storage' -ClassName 'MSFT_StorageReliabilityCounter')
+        $physicalForCounters = @(Get-PhysicalDisk -ErrorAction Stop)
+        foreach ($pdisk in $physicalForCounters) {
+            try {
+                $got = @($pdisk | Get-StorageReliabilityCounter -ErrorAction Stop)
+                foreach ($g in $got) { if ($null -ne $g) { $counters += $g } }
+            }
+            catch { }
+        }
+    }
+    catch {
+        $counters = @()
+    }
+    if ($counters.Count -eq 0) {
+        try {
+            $counters = @(Get-PcCim -Namespace 'root\Microsoft\Windows\Storage' -ClassName 'MSFT_StorageReliabilityCounter')
+        }
+        catch {
+            $counters = @()
+        }
+    }
+    try {
         foreach ($c in $counters) {
             $counterSeen = $true
             if ($null -eq $readUncorrected -and $null -ne $c.ReadErrorsUncorrected) { $readUncorrected = 0 }

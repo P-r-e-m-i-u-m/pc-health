@@ -4,6 +4,14 @@
 
 Nothing yet.
 
+## 1.1.1 - 2026-12-16
+
+- Fixed `-Details` splitting decimals into one word per line.
+- Fixed absurd per-process CPU percentages (now matched by Id + start time, over 100% shown as unknown).
+- Storage counters now come from `Get-PhysicalDisk | Get-StorageReliabilityCounter` first, so wear/temperature/errors stop showing as unknown on machines where that works.
+- NVMe line always prints in `-Details`, values or a skip reason.
+- `-Fix` prints the full plan before asking, top writers renamed to I/O writes, and `-Version` added.
+
 ## 1.1.0 - 2026-12-16
 
 - Optional `-Fix` cleanup plan and `-Undo` restore. It asks before every change, default No, and saves old values to `undo.json` first. Plain runs and `-Json` stay read-only.
