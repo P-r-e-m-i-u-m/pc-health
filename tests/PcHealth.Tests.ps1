@@ -684,7 +684,6 @@ Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {
             return [PSCustomObject]@{ CriticalWarning = 0; TemperatureC = 41; AvailableSpare = 92; SpareThreshold = 10; PercentageUsed = 8; TotalWrittenTB = 4.2; PowerOnHours = 900; UnsafeShutdowns = 2; MediaErrors = 0 }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
-        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Detail | Should -Match 'NVMe percentage used: 8%'
@@ -728,7 +727,11 @@ Describe 'Disk errors, top writers, restart, GPU temp (mocked)' {
             $provider = [string]$FilterHashtable.ProviderName
             if ($provider -eq 'stornvme') {
                 $items = @()
-                foreach ($n in 1..$script:MockDiskEvents) { $items += [PSCustomObject]@{ Id = 7; ProviderName = $provider } }
+                $n = 0
+                while ($n -lt $script:MockDiskEvents) {
+                    $items += [PSCustomObject]@{ Id = 7; ProviderName = $provider }
+                    $n++
+                }
                 return $items
             }
             throw 'No events were found that match the specified selection criteria.'
