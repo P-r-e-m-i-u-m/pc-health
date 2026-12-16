@@ -447,15 +447,19 @@ function Get-PcHealthStorage {
     # is degrees C, plus read/write error counts. Nulls stay unknown.
     $wearMax = $null
     $tempMax = $null
-    $readUncorrected = 0
-    $writeUncorrected = 0
-    $readCorrected = 0
-    $writeCorrected = 0
+    $readUncorrected = $null
+    $writeUncorrected = $null
+    $readCorrected = $null
+    $writeCorrected = $null
     $counterSeen = $false
     try {
         $counters = @(Get-PcCim -Namespace 'root\Microsoft\Windows\Storage' -ClassName 'MSFT_StorageReliabilityCounter')
         foreach ($c in $counters) {
             $counterSeen = $true
+            if ($null -eq $readUncorrected) { $readUncorrected = 0 }
+            if ($null -eq $writeUncorrected) { $writeUncorrected = 0 }
+            if ($null -eq $readCorrected) { $readCorrected = 0 }
+            if ($null -eq $writeCorrected) { $writeCorrected = 0 }
             try {
                 if ($null -ne $c.Wear) {
                     $w = [double]$c.Wear
@@ -479,6 +483,41 @@ function Get-PcHealthStorage {
     catch {
         $counterSeen = $false
     }
+    # NVMe SMART log fallback (experimental). Runs before the
+    # life/temperature lines so "unknown" is only said when both
+    # sources really are blank.
+    $nvme = $null
+    try { $nvme = Get-PcNvmeHealth } catch { $nvme = $null }
+    $nvmeWearUsed = $null
+    $nvmeStatus = $null
+    $nvmeAdvice = $null
+    if ($null -ne $nvme) {
+        $nvmeWearUsed = [double]$nvme.PercentageUsed
+        if ($null -eq $wearMax) { $wearMax = $nvmeWearUsed }
+        if ($null -eq $tempMax -and $null -ne $nvme.TemperatureC) { $tempMax = [double]$nvme.TemperatureC }
+        $details += ('NVMe percentage used: {0:N0}%.' -f $nvmeWearUsed)
+        $details += ('NVMe available spare: {0}% (threshold {1}%).' -f $nvme.AvailableSpare, $nvme.SpareThreshold)
+        $details += ('NVMe media and data integrity errors: {0}.' -f $nvme.MediaErrors)
+        $details += ('NVMe unsafe shutdowns: {0}.' -f $nvme.UnsafeShutdowns)
+        $details += ('NVMe power-on hours: {0}.' -f $nvme.PowerOnHours)
+        $details += ('NVMe total data written: about {0:N1} TB.' -f [double]$nvme.TotalWrittenTB)
+        if ($null -ne $nvme.TemperatureC) {
+            $details += ('NVMe temperature: {0:N0} C.' -f [double]$nvme.TemperatureC)
+        }
+        if ([int]$nvme.CriticalWarning -ne 0) {
+            $nvmeStatus = 'Fail'
+            $nvmeAdvice = 'Back up your files today.'
+        }
+        elseif (([int]$nvme.AvailableSpare -le [int]$nvme.SpareThreshold) -or ([int]$nvme.AvailableSpare -lt 20)) {
+            $nvmeStatus = 'Warn'
+            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
+        }
+        elseif ([long]$nvme.MediaErrors -gt 0) {
+            $nvmeStatus = 'Warn'
+            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
+        }
+    }
+
     $lifeLeft = $null
     if ($null -ne $wearMax) {
         $lifeLeft = 100 - $wearMax
@@ -494,58 +533,12 @@ function Get-PcHealthStorage {
     else {
         $details += 'Drive temperature is unknown.'
     }
-
-    # NVMe SMART log fallback (experimental). Used when the reliability
-    # counter leaves Wear blank, and for temperature/error cross-check.
-    $nvme = $null
-    try { $nvme = Get-PcNvmeHealth } catch { $nvme = $null }
-    $nvmeWearUsed = $null
-    $nvmeStatus = $null
-    $nvmeAdvice = $null
-    if ($null -ne $nvme) {
-        $script:PcStorageLifeLeft = $null
-        if ($null -eq $wearMax) {
-            $nvmeWearUsed = [double]$nvme.PercentageUsed
-            $lifeLeft = 100 - $nvmeWearUsed
-            if ($lifeLeft -lt 0) { $lifeLeft = 0 }
-            $wearMax = $nvmeWearUsed
-            $details += ('NVMe percentage used: {0:N0}%. Drive life left: about {1:N0}%.' -f $nvmeWearUsed, $lifeLeft)
-        }
-        else {
-            $details += ('NVMe percentage used: {0:N0}%.' -f [double]$nvme.PercentageUsed)
-            $nvmeWearUsed = [double]$nvme.PercentageUsed
-        }
-        $details += ('NVMe available spare: {0}% (threshold {1}%).' -f $nvme.AvailableSpare, $nvme.SpareThreshold)
-        $details += ('NVMe media and data integrity errors: {0}.' -f $nvme.MediaErrors)
-        $details += ('NVMe unsafe shutdowns: {0}.' -f $nvme.UnsafeShutdowns)
-        $details += ('NVMe power-on hours: {0}.' -f $nvme.PowerOnHours)
-        $details += ('NVMe total data written: about {0:N1} TB.' -f [double]$nvme.TotalWrittenTB)
-        if ($null -ne $nvme.TemperatureC) {
-            $details += ('NVMe temperature: {0:N0} C.' -f [double]$nvme.TemperatureC)
-            if ($null -eq $tempMax) {
-                $tempMax = [double]$nvme.TemperatureC
-                $details += ('Drive temperature: {0:N0} C.' -f [double]$tempMax)
-            }
-        }
-        if ([int]$nvme.CriticalWarning -ne 0) {
-            $nvmeStatus = 'Fail'
-            $nvmeAdvice = 'Back up your files today.'
-        }
-        elseif (([int]$nvme.AvailableSpare -le [int]$nvme.SpareThreshold) -or ([int]$nvme.AvailableSpare -lt 20)) {
-            $nvmeStatus = 'Warn'
-            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
-        }
-        elseif ([long]$nvme.MediaErrors -gt 0) {
-            $nvmeStatus = 'Warn'
-            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
-        }
-    }
     $script:PcStorageLifeLeft = $lifeLeft
 
     if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
         $details += 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
     }
-    if ($counterSeen) {
+    if ($counterSeen -and (($null -ne $readUncorrected) -or ($null -ne $writeUncorrected) -or ($null -ne $readCorrected) -or ($null -ne $writeCorrected))) {
         $details += ('Uncorrected read errors: {0}.' -f $readUncorrected)
         $details += ('Uncorrected write errors: {0}.' -f $writeUncorrected)
         $details += ('Corrected read errors: {0}.' -f $readCorrected)
@@ -558,8 +551,8 @@ function Get-PcHealthStorage {
 
     # FailurePredictData is intentionally not read here: its temperature
     # and error bytes have no clear units. Temperature and errors come
-    # only from MSFT_StorageReliabilityCounter above, and are reported
-    # as unknown only when those values really are null.
+    # only from MSFT_StorageReliabilityCounter (and the NVMe log above),
+    # and are reported as unknown only when those values really are null.
     if ($counterSeen -and $null -ne $tempMax) {
         $details += ('Drive temperature from the reliability counter: {0:N0} C.' -f [double]$tempMax)
     }
@@ -576,7 +569,9 @@ function Get-PcHealthStorage {
     # Only confirmed failure fails the drive: PredictFailure, or a
     # physical disk reporting Unhealthy, or wear at 90%+, or very hot.
     $confirmedFail = $predictBad -or $physicalUnhealthy
-    $errorsBad = (($readUncorrected + $writeUncorrected) -gt 0)
+    $errorsBad = $false
+    if (($null -ne $readUncorrected) -and ($readUncorrected -gt 0)) { $errorsBad = $true }
+    if (($null -ne $writeUncorrected) -and ($writeUncorrected -gt 0)) { $errorsBad = $true }
     $freeAdvice = 'Free up some space. Start with downloads, videos, and app caches.'
     if ($spaceUsers.Count -gt 0) {
         $freeAdvice = ('Free up some space. Biggest one I found: {0} (about {1}).' -f $spaceUsers[0].Name, (Format-PcBytes ([double]$spaceUsers[0].Bytes)))
@@ -806,7 +801,7 @@ function Get-PcDiskEventCount7Days {
     foreach ($provider in @('disk', 'Ntfs', 'stornvme', 'storahci')) {
         try {
             $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $provider; StartTime = $start; Level = 1, 2, 3 } -MaxEvents 100 -ErrorAction Stop)
-            $all += $events
+            $all += @($events)
         }
         catch {
             $msg = ''
