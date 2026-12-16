@@ -336,7 +336,7 @@ Describe 'Memory, Processor, Graphics (mocked)' {
             param($ClassName, $Filter, $Namespace, $Property)
             switch ($ClassName) {
                 'Win32_Processor' { return @([PSCustomObject]@{ Name = 'Test CPU'; LoadPercentage = 10 }) }
-                'MSAcpi_ThermalZoneTemperature' { return @([PSCustomObject]@{ CurrentTemperature = 368 }) }
+                'MSAcpi_ThermalZoneTemperature' { return @([PSCustomObject]@{ CurrentTemperature = 3682 }) }
                 default { return @() }
             }
         }
@@ -816,7 +816,7 @@ Describe 'Fix mode plan, allowlist, and undo (mocked, generic data)' {
         (Test-PcFixProtected 'C:\Windows\System32\drivers\foo.sys') | Should -BeTrue
         (Test-PcFixProtected 'ExampleApp') | Should -BeFalse
         (Test-PcFixSuggestStartup 'SecurityHealth') | Should -BeFalse
-        (Test-PcFixSuggestStartup 'ExampleTorrentClient') | Should -BeTrue
+        (Test-PcFixSuggestStartup 'ExampleTorrent') | Should -BeTrue
         (Test-PcFixSafeService 'chromoting') | Should -BeTrue
         (Test-PcFixSafeService 'WinDefend') | Should -BeFalse
     }

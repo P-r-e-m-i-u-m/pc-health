@@ -1591,9 +1591,10 @@ function Get-PcHealthProcessor {
         $zones = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSAcpi_ThermalZoneTemperature')
         $zone = $zones | Select-Object -First 1
         if (($null -ne $zone) -and ($null -ne $zone.CurrentTemperature)) {
-            # CurrentTemperature is already Kelvin on this class (not
-            # tenths). A reading of -243 C means the unit was wrong.
-            $tempC = [double]$zone.CurrentTemperature - 273.15
+            # CurrentTemperature is in tenths of Kelvin (3682 = 95 C).
+            # Reading it as raw Kelvin gives absurd values like -243 C,
+            # so convert, then sanity-check the result below.
+            $tempC = ([double]$zone.CurrentTemperature / 10.0) - 273.15
             if (($tempC -lt 0) -or ($tempC -gt 120)) { $tempC = $null }
         }
     }
