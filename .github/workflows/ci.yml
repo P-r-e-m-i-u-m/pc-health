@@ -36,8 +36,8 @@ jobs:
       - name: Build and verify committed dist is in sync
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           & .\build.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
           $expected = ''
           if ((Get-Content -LiteralPath .\dist\pchealth.ps1.sha256 -Raw) -match '([0-9a-fA-F]{64})') { $expected = $Matches[1].ToLowerInvariant() }
           $actual = (Get-FileHash -LiteralPath .\dist\pchealth.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -177,8 +177,8 @@ jobs:
       - name: Build and verify committed dist is in sync
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           & .\build.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
           $expected = ''
           if ((Get-Content -LiteralPath .\dist\pchealth.ps1.sha256 -Raw) -match '([0-9a-fA-F]{64})') { $expected = $Matches[1].ToLowerInvariant() }
           $actual = (Get-FileHash -LiteralPath .\dist\pchealth.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
