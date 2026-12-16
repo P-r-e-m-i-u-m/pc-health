@@ -45,7 +45,10 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $results = @(Invoke-ScriptAnalyzer -Path @('.\src', '.\dist\pchealth.ps1', '.\build.ps1', '.\install.ps1', '.\run.ps1') -Recurse -Severity Error)
+          $results = @()
+          foreach ($analyzerPath in @('.\src', '.\dist\pchealth.ps1', '.\build.ps1', '.\install.ps1', '.\run.ps1')) {
+            $results += @(Invoke-ScriptAnalyzer -Path $analyzerPath -Recurse -Severity Error)
+          }
           if ($results.Count -gt 0) {
             $results | Format-Table -AutoSize | Out-String | Write-Host
             throw 'PSScriptAnalyzer found errors (see table above)'
@@ -210,7 +213,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $results = @(Invoke-ScriptAnalyzer -Path @('.\src', '.\dist\pchealth.ps1', '.\build.ps1', '.\install.ps1', '.\run.ps1') -Recurse -Severity Error)
+          $results = @()
+          foreach ($analyzerPath in @('.\src', '.\dist\pchealth.ps1', '.\build.ps1', '.\install.ps1', '.\run.ps1')) {
+            $results += @(Invoke-ScriptAnalyzer -Path $analyzerPath -Recurse -Severity Error)
+          }
           if ($results.Count -gt 0) {
             $results | Format-Table -AutoSize | Out-String | Write-Host
             throw 'PSScriptAnalyzer found errors (see table above)'
