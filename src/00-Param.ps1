@@ -43,7 +43,7 @@
     Shows the short summary plus more detail.
 
 .NOTES
-    Version 1.0.0. No data is sent anywhere.
+    Version 1.1.0. No data is sent anywhere.
 #>
 [CmdletBinding()]
 param(
@@ -58,5 +58,5 @@ param(
     [switch]$Undo
 )
 
-$script:PcHealthVersion = '1.0.0'
+$script:PcHealthVersion = '1.1.0'
 $script:PcAdminDenied = $false

@@ -2,8 +2,14 @@
 
 ## Unreleased
 
-- Rewrote the README and the rest of the docs. They read like a person now, praise included where it belongs (nowhere). Also added CONTRIBUTING, SECURITY, a code of conduct, issue/PR templates, and a short flags page under `docs/`.
-- A few on-screen messages are worded less stiffly. Nothing changed about what gets checked.
+Nothing yet.
+
+## 1.1.0 - 2026-12-16
+
+- Optional `-Fix` cleanup plan and `-Undo` restore. It asks before every change, default No, and saves old values to `undo.json` first. Plain runs and `-Json` stay read-only.
+- NVMe SMART log (spare, percentage used, media errors, total written), disk errors in the last 7 days, top writers since boot, GPU temperature/VRAM via nvidia-smi, and last restart time.
+- Fixed a false “may be failing” on healthy SSDs (HealthStatus is a number, 0 = Healthy), a double colon in drive lines, run-together detail sentences, duplicate startup entries, and help text printing on one line.
+- A few on-screen messages are worded less stiffly.
 
 ## 1.0.0 - 2026-12-16
 

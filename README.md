@@ -24,7 +24,7 @@ A short run looks like this:
 ```text
 Your PC is healthy. 1 thing needs attention. 96/100
 
-[OK]  Storage      Drive looks healthy and has free space.
+[OK]  Storage      Drive is healthy. 97% life left. 39 C.
 [OK]  Memory       Memory has room to spare.
 [!]   Battery      Battery holds less charge than when it was new.
 [OK]  Internet     Internet is working.
@@ -32,6 +32,8 @@ Your PC is healthy. 1 thing needs attention. 96/100
 WHAT TO DO
 1. Expect shorter time away from the charger. A replacement is optional for now.
 ```
+
+Want cleanup too? `pchealth -Fix` shows a plan first and asks before every change. `pchealth -Undo` puts things back.
 
 ## What it checks
 
