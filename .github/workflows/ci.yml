@@ -1,0 +1,160 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.shell }})
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Install Pester 5
+        shell: ${{ matrix.shell }}
+        run: |
+          try {
+            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+          } catch { }
+          Install-Module -Name Pester -RequiredVersion 5.5.0 -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
+          Import-Module Pester -MinimumVersion 5.0.0 -Force
+          Write-Host ('Pester version: ' + (Get-Module Pester).Version.ToString())
+          exit 0
+
+      - name: Build and verify committed dist is in sync
+        shell: ${{ matrix.shell }}
+        run: |
+          & .\build.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'build.ps1 failed' }
+          $expected = ''
+          if ((Get-Content -LiteralPath .\dist\pchealth.ps1.sha256 -Raw) -match '([0-9a-fA-F]{64})') { $expected = $Matches[1].ToLowerInvariant() }
+          $actual = (Get-FileHash -LiteralPath .\dist\pchealth.ps1 -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw 'SHA256 sidecar does not match dist file' }
+          git diff --exit-code -- dist
+          if ($LASTEXITCODE -ne 0) { throw 'Committed dist is out of sync with src. Run build.ps1 and commit dist.' }
+          exit 0
+
+      - name: Run Pester tests (mocked data)
+        shell: ${{ matrix.shell }}
+        run: |
+          Import-Module Pester -MinimumVersion 5.0.0 -Force
+          $result = Invoke-Pester -Path .\tests -Output Detailed -PassThru
+          Write-Host ('Passed: ' + $result.PassedCount + ' Failed: ' + $result.FailedCount)
+          if ($result.FailedCount -gt 0) { throw 'Pester tests failed' }
+          exit 0
+
+      - name: Smoke run as JSON (real runner, no admin, no network check)
+        shell: ${{ matrix.shell }}
+        run: |
+          $exe = (Get-Process -Id $PID).Path
+          $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-smoke.json'
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\dist\pchealth.ps1 -Json -NoAdmin -NoNetwork | Out-File -FilePath $jsonPath -Encoding ascii
+          Write-Host ('pchealth JSON exit code was: ' + $LASTEXITCODE)
+          $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+          if ($null -eq $parsed -or $parsed.Tool -ne 'pc-health') { throw 'Smoke JSON is missing Tool=pc-health' }
+          if ($parsed.Score -lt 0 -or $parsed.Score -gt 100) { throw 'Smoke JSON Score out of range' }
+          if (@($parsed.Results).Count -lt 10) { throw 'Smoke JSON has too few check results' }
+          Write-Host ('Score: ' + $parsed.Score + ' / Verdict: ' + $parsed.Verdict)
+          exit 0
+
+      - name: Smoke run plain output stays short and clean
+        shell: ${{ matrix.shell }}
+        run: |
+          $exe = (Get-Process -Id $PID).Path
+          $outPath = Join-Path $env:RUNNER_TEMP 'pchealth-smoke.txt'
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\dist\pchealth.ps1 -NoAdmin -NoNetwork | Out-File -FilePath $outPath -Encoding ascii
+          Write-Host ('pchealth plain exit code was: ' + $LASTEXITCODE)
+          $text = Get-Content -LiteralPath $outPath -Raw
+          Write-Host $text
+          if ($text -notmatch 'Your PC') { throw 'Plain output missing verdict line' }
+          if ($text -notmatch '\[(OK|!|X|-)\]') { throw 'Plain output missing a category line' }
+          foreach ($line in ($text -split "`r`n")) {
+            if ($line.Length -gt 79) { throw ('Plain output line over 79 columns: ' + $line) }
+          }
+          exit 0
+
+      - name: Install from local dist (no admin)
+        shell: ${{ matrix.shell }}
+        run: |
+          $exe = (Get-Process -Id $PID).Path
+          $installDir = Join-Path $env:RUNNER_TEMP ('pchealth-local-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -SourceDir .\dist -InstallDir $installDir
+          if ($LASTEXITCODE -ne 0) { throw 'Local install failed' }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.ps1'))) { throw 'pchealth.ps1 not installed' }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.cmd'))) { throw 'pchealth.cmd wrapper not installed' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPath -notlike ('*' + $installDir + '*')) { throw 'Install folder was not added to user PATH' }
+          ('PCLOCAL=' + $installDir) | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding ascii
+          Write-Host ('Installed to ' + $installDir)
+          exit 0
+
+      - name: Installed pchealth command works in a fresh shell
+        shell: ${{ matrix.shell }}
+        run: |
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          $exe = (Get-Process -Id $PID).Path
+          $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-installed.json'
+          & $exe -NoProfile -ExecutionPolicy Bypass -Command 'pchealth -NoAdmin -NoNetwork -Json' | Out-File -FilePath $jsonPath -Encoding ascii
+          if ($LASTEXITCODE -ne 0) { throw 'Installed pchealth command failed' }
+          $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+          if ($parsed.Tool -ne 'pc-health') { throw 'Installed command output is not pc-health JSON' }
+          Write-Host ('Installed command score: ' + $parsed.Score)
+          exit 0
+
+      - name: Update local install, then uninstall it
+        shell: ${{ matrix.shell }}
+        run: |
+          $exe = (Get-Process -Id $PID).Path
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update -SourceDir .\dist -InstallDir $env:PCLOCAL
+          if ($LASTEXITCODE -ne 0) { throw 'Update failed' }
+          if (-not (Test-Path -LiteralPath (Join-Path $env:PCLOCAL 'pchealth.ps1'))) { throw 'pchealth.ps1 missing after update' }
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -InstallDir $env:PCLOCAL
+          if ($LASTEXITCODE -ne 0) { throw 'Uninstall failed' }
+          if (Test-Path -LiteralPath $env:PCLOCAL) { throw 'Install folder still exists after uninstall' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPath -like ('*' + $env:PCLOCAL + '*')) { throw 'PATH entry still present after uninstall' }
+          Write-Host 'Update and uninstall OK'
+          exit 0
+
+      - name: Install from GitHub download (hash verified), then uninstall
+        shell: ${{ matrix.shell }}
+        run: |
+          $exe = (Get-Process -Id $PID).Path
+          $installDir = Join-Path $env:RUNNER_TEMP ('pchealth-download-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -FromDownload -InstallDir $installDir
+          if ($LASTEXITCODE -ne 0) { throw 'Download install failed' }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.ps1'))) { throw 'Downloaded pchealth.ps1 not installed' }
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Update -FromDownload -InstallDir $installDir
+          if ($LASTEXITCODE -ne 0) { throw 'Download update failed' }
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall -InstallDir $installDir
+          if ($LASTEXITCODE -ne 0) { throw 'Download uninstall failed' }
+          if (Test-Path -LiteralPath $installDir) { throw 'Download install folder still exists after uninstall' }
+          Write-Host 'Download install, update, and uninstall OK'
+          exit 0
+
+      - name: run.ps1 smoke run without installing
+        shell: ${{ matrix.shell }}
+        run: |
+          $exe = (Get-Process -Id $PID).Path
+          $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-run.json'
+          & $exe -NoProfile -ExecutionPolicy Bypass -File .\run.ps1 -NoAdmin -NoNetwork -Json | Out-File -FilePath $jsonPath -Encoding ascii
+          $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+          if ($parsed.Tool -ne 'pc-health') { throw 'run.ps1 output is not pc-health JSON' }
+          Write-Host ('run.ps1 score: ' + $parsed.Score)
+          exit 0
