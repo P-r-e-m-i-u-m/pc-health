@@ -1001,7 +1001,7 @@ $script:PcFixNeverTouch = @(
 
 # Apps that are fine to suggest disabling at startup when found.
 $script:PcFixSuggestStartup = @(
-    'utorrent', 'bittorrent', 'qBittorrent', 'transmission', 'deluge',
+    'torrent', 'utorrent', 'bittorrent', 'transmission', 'deluge',
     'Docker Desktop', 'Ollama', 'Spotify', 'Discord', 'Steam', 'Rainmeter',
     'LocalSend', 'Comet', 'Brave', 'Opera', 'MicrosoftEdgeAutoLaunch',
     'Adobe', 'Dropbox', 'Zoom', 'Teams', 'Skype', 'Slack'
