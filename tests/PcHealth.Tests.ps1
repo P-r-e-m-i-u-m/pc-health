@@ -497,7 +497,7 @@ Describe 'Windows and Startup (mocked)' {
         $r = Get-PcHealthStartup
         $r.Status | Should -Be 'Ok'
         $r.Detail | Should -Match 'Programs that start with Windows: 19\.'
-        $r.Detail | Should -Match 'Startup list: .*OneDriveSetup\.'
+        $r.Detail | Should -Match 'Startup list: OneDriveSetup,'
         (($r.Detail -split 'OneDriveSetup').Count -eq 2) | Should -BeTrue
     }
 
