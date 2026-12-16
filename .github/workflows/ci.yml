@@ -33,6 +33,26 @@ jobs:
           Write-Host ('Pester version: ' + (Get-Module Pester).Version.ToString())
           exit 0
 
+      - name: Install PSScriptAnalyzer
+        shell: powershell
+        run: |
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.24.0 -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
+          Import-Module PSScriptAnalyzer -Force
+          Write-Host ('PSScriptAnalyzer version: ' + (Get-Module PSScriptAnalyzer).Version.ToString())
+          exit 0
+
+      - name: Run PSScriptAnalyzer (errors fail the build)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $results = @(Invoke-ScriptAnalyzer -Path @('.\src', '.\dist\pchealth.ps1', '.\build.ps1', '.\install.ps1', '.\run.ps1') -Recurse -Severity Error)
+          if ($results.Count -gt 0) {
+            $results | Format-Table -AutoSize | Out-String | Write-Host
+            throw 'PSScriptAnalyzer found errors (see table above)'
+          }
+          Write-Host 'PSScriptAnalyzer: no errors'
+          exit 0
+
       - name: Build and verify committed dist is in sync
         shell: powershell
         run: |
@@ -176,6 +196,26 @@ jobs:
           Install-Module -Name Pester -RequiredVersion 5.5.0 -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
           Import-Module Pester -MinimumVersion 5.0.0 -Force
           Write-Host ('Pester version: ' + (Get-Module Pester).Version.ToString())
+          exit 0
+
+      - name: Install PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module -Name PSScriptAnalyzer -RequiredVersion 1.24.0 -Repository PSGallery -Scope CurrentUser -Force -SkipPublisherCheck -ErrorAction Stop
+          Import-Module PSScriptAnalyzer -Force
+          Write-Host ('PSScriptAnalyzer version: ' + (Get-Module PSScriptAnalyzer).Version.ToString())
+          exit 0
+
+      - name: Run PSScriptAnalyzer (errors fail the build)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $results = @(Invoke-ScriptAnalyzer -Path @('.\src', '.\dist\pchealth.ps1', '.\build.ps1', '.\install.ps1', '.\run.ps1') -Recurse -Severity Error)
+          if ($results.Count -gt 0) {
+            $results | Format-Table -AutoSize | Out-String | Write-Host
+            throw 'PSScriptAnalyzer found errors (see table above)'
+          }
+          Write-Host 'PSScriptAnalyzer: no errors'
           exit 0
 
       - name: Build and verify committed dist is in sync
