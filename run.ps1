@@ -82,6 +82,13 @@ function Invoke-PcRunMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $code = Invoke-PcRunMain -RestArgs $RestArgs
+    $combined = @(Invoke-PcRunMain -RestArgs $RestArgs)
+    $code = 0
+    if ($combined.Count -gt 0) {
+        try { $code = [int]$combined[$combined.Count - 1] } catch { $code = 0 }
+        if ($combined.Count -gt 1) {
+            for ($i = 0; $i -lt ($combined.Count - 1); $i++) { Write-Output $combined[$i] }
+        }
+    }
     if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { exit $code }
 }

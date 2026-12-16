@@ -147,6 +147,8 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $exitCode = Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help
-    exit $exitCode
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help)
+    $guardResult = Resolve-PcGuardResult -Combined $combined
+    foreach ($line in $guardResult.Lines) { Write-Output $line }
+    exit $guardResult.ExitCode
 }

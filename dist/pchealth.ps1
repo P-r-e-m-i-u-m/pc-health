@@ -311,6 +311,22 @@ function Format-PcWrappedText {
     return $lines
 }
 
+function Resolve-PcGuardResult {
+    # The main function returns its exit code last, after any output.
+    # The entry guard captures all of it, re-emits the output part, and
+    # exits with the last value. Without this, output would be lost.
+    param([AllowEmptyCollection()]$Combined)
+    $items = @($Combined)
+    if ($items.Count -eq 0) {
+        return [PSCustomObject]@{ ExitCode = 0; Lines = @() }
+    }
+    $exitCode = 0
+    try { $exitCode = [int]$items[$items.Count - 1] } catch { $exitCode = 0 }
+    $lines = @()
+    if ($items.Count -gt 1) { $lines = @($items[0..($items.Count - 2)]) }
+    return [PSCustomObject]@{ ExitCode = $exitCode; Lines = $lines }
+}
+
 function ConvertTo-PcQuotedArg {
     param([AllowNull()][AllowEmptyString()][string]$Value)
     if ([string]::IsNullOrEmpty($Value)) { return '""' }
@@ -1290,6 +1306,8 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $exitCode = Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help
-    exit $exitCode
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help)
+    $guardResult = Resolve-PcGuardResult -Combined $combined
+    foreach ($line in $guardResult.Lines) { Write-Output $line }
+    exit $guardResult.ExitCode
 }

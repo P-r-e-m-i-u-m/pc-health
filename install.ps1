@@ -214,6 +214,13 @@ function Invoke-PcInstallerMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $code = Invoke-PcInstallerMain -Update:$Update -Uninstall:$Uninstall -SourceDir $SourceDir -DownloadBaseUrl $DownloadBaseUrl -InstallDir $InstallDir -FromDownload:$FromDownload
+    $combined = @(Invoke-PcInstallerMain -Update:$Update -Uninstall:$Uninstall -SourceDir $SourceDir -DownloadBaseUrl $DownloadBaseUrl -InstallDir $InstallDir -FromDownload:$FromDownload)
+    $code = 0
+    if ($combined.Count -gt 0) {
+        try { $code = [int]$combined[$combined.Count - 1] } catch { $code = 0 }
+        if ($combined.Count -gt 1) {
+            for ($i = 0; $i -lt ($combined.Count - 1); $i++) { Write-Output $combined[$i] }
+        }
+    }
     if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { exit $code }
 }

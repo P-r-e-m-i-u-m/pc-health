@@ -387,6 +387,16 @@ Describe 'Scoring, verdict, and output format' {
         $text | Should -Match 'Back up your files today\.'
     }
 
+    It 'Resolve-PcGuardResult splits output lines from the final exit code' {
+        $r = Resolve-PcGuardResult -Combined @('line one', 'line two', 2)
+        $r.ExitCode | Should -Be 2
+        @($r.Lines).Count | Should -Be 2
+        $r.Lines[0] | Should -Be 'line one'
+        $single = Resolve-PcGuardResult -Combined @(1)
+        $single.ExitCode | Should -Be 1
+        @($single.Lines).Count | Should -Be 0
+    }
+
     It '-Help main exits before any check with usage text' {
         $out = Invoke-PcHealthMain -Help
         (($out -join "`n") -match 'Usage: pchealth') | Should -BeTrue

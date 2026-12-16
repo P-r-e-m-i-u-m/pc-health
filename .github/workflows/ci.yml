@@ -63,9 +63,6 @@ jobs:
           & $exe -NoProfile -ExecutionPolicy Bypass -File .\dist\pchealth.ps1 -Json -NoAdmin -NoNetwork | Out-File -FilePath $jsonPath -Encoding ascii
           Write-Host ('pchealth JSON exit code was: ' + $LASTEXITCODE)
           $rawJson = Get-Content -LiteralPath $jsonPath -Raw
-          Write-Host '---SMOKE JSON FILE START---'
-          Write-Host $rawJson
-          Write-Host '---SMOKE JSON FILE END---'
           $parsed = $rawJson | ConvertFrom-Json
           if ($parsed -is [array]) { $parsed = @($parsed)[0] }
           Write-Host ('Parsed type: ' + $parsed.GetType().FullName + ' Tool: [' + [string]$parsed.Tool + ']')
@@ -96,8 +93,9 @@ jobs:
         run: |
           $exe = (Get-Process -Id $PID).Path
           $installDir = Join-Path $env:RUNNER_TEMP ('pchealth-local-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -SourceDir .\dist -InstallDir $installDir
+          $installOut = & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -SourceDir .\dist -InstallDir $installDir
           if ($LASTEXITCODE -ne 0) { throw 'Local install failed' }
+          if ((@($installOut) -join "`n") -notmatch 'Type pchealth') { throw 'Install output missing next-step line' }
           if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.ps1'))) { throw 'pchealth.ps1 not installed' }
           if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.cmd'))) { throw 'pchealth.cmd wrapper not installed' }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -210,9 +208,6 @@ jobs:
           & $exe -NoProfile -ExecutionPolicy Bypass -File .\dist\pchealth.ps1 -Json -NoAdmin -NoNetwork | Out-File -FilePath $jsonPath -Encoding ascii
           Write-Host ('pchealth JSON exit code was: ' + $LASTEXITCODE)
           $rawJson = Get-Content -LiteralPath $jsonPath -Raw
-          Write-Host '---SMOKE JSON FILE START---'
-          Write-Host $rawJson
-          Write-Host '---SMOKE JSON FILE END---'
           $parsed = $rawJson | ConvertFrom-Json
           if ($parsed -is [array]) { $parsed = @($parsed)[0] }
           Write-Host ('Parsed type: ' + $parsed.GetType().FullName + ' Tool: [' + [string]$parsed.Tool + ']')
@@ -243,8 +238,9 @@ jobs:
         run: |
           $exe = (Get-Process -Id $PID).Path
           $installDir = Join-Path $env:RUNNER_TEMP ('pchealth-local-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
-          & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -SourceDir .\dist -InstallDir $installDir
+          $installOut = & $exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -SourceDir .\dist -InstallDir $installDir
           if ($LASTEXITCODE -ne 0) { throw 'Local install failed' }
+          if ((@($installOut) -join "`n") -notmatch 'Type pchealth') { throw 'Install output missing next-step line' }
           if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.ps1'))) { throw 'pchealth.ps1 not installed' }
           if (-not (Test-Path -LiteralPath (Join-Path $installDir 'pchealth.cmd'))) { throw 'pchealth.cmd wrapper not installed' }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
