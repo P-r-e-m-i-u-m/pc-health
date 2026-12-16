@@ -16,7 +16,7 @@ function Get-PcHealthStartup {
         $details += ('Startup list: ' + ($show -join ', ') + '.')
     }
     if ($items.Count -gt 15) {
-        return (New-PcResult -Category 'Startup' -Status 'Warn' -Summary 'Many programs start with Windows. This can make startup slow.' -Detail $details -Advice 'In Task Manager, turn off startup apps you do not need right away.')
+        return (New-PcResult -Category 'Startup' -Status 'Warn' -Summary 'Many programs start with Windows. This can make startup slow.' -Detail $details -Advice 'Turn off startup apps you do not need right away, in Task Manager.')
     }
     return (New-PcResult -Category 'Startup' -Status 'Ok' -Summary 'Startup programs look fine.' -Detail $details)
 }

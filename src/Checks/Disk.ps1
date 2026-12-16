@@ -75,7 +75,7 @@ function Get-PcHealthStorage {
     try {
         $smart = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSStorageDriver_FailurePredictData')
         if ($smart.Count -gt 0) {
-            $details += 'Drive warning data was found. Temperature and error counts inside it have no clear units, so they are not guessed.'
+            $details += 'The drive reports warning data, but temperature and error counts in it have no clear units, so I leave those out.'
         }
     }
     catch {
@@ -98,10 +98,10 @@ function Get-PcHealthStorage {
     }
     elseif ($lowSpace -or ($lowestPct -lt 10)) {
         $status = 'Warn'
-        $summary = 'Space is low on at least one drive.'
-        $advice = 'Free up space. Start with big folders like downloads, videos, and app caches.'
+        $summary = 'A drive is almost full.'
+        $advice = 'Free up some space. Start with downloads, videos, and app caches.'
         if ($spaceUsers.Count -gt 0) {
-            $advice = ('Free up space. Biggest found: {0} (about {1}).' -f $spaceUsers[0].Name, (Format-PcBytes ([double]$spaceUsers[0].Bytes)))
+            $advice = ('Free up some space. Biggest one I found: {0} (about {1}).' -f $spaceUsers[0].Name, (Format-PcBytes ([double]$spaceUsers[0].Bytes)))
         }
     }
     elseif ($predictUnknown -and -not $physicalSeen) {

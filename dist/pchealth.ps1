@@ -411,7 +411,7 @@ function Get-PcHealthStorage {
     try {
         $smart = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSStorageDriver_FailurePredictData')
         if ($smart.Count -gt 0) {
-            $details += 'Drive warning data was found. Temperature and error counts inside it have no clear units, so they are not guessed.'
+            $details += 'The drive reports warning data, but temperature and error counts in it have no clear units, so I leave those out.'
         }
     }
     catch {
@@ -434,10 +434,10 @@ function Get-PcHealthStorage {
     }
     elseif ($lowSpace -or ($lowestPct -lt 10)) {
         $status = 'Warn'
-        $summary = 'Space is low on at least one drive.'
-        $advice = 'Free up space. Start with big folders like downloads, videos, and app caches.'
+        $summary = 'A drive is almost full.'
+        $advice = 'Free up some space. Start with downloads, videos, and app caches.'
         if ($spaceUsers.Count -gt 0) {
-            $advice = ('Free up space. Biggest found: {0} (about {1}).' -f $spaceUsers[0].Name, (Format-PcBytes ([double]$spaceUsers[0].Bytes)))
+            $advice = ('Free up some space. Biggest one I found: {0} (about {1}).' -f $spaceUsers[0].Name, (Format-PcBytes ([double]$spaceUsers[0].Bytes)))
         }
     }
     elseif ($predictUnknown -and -not $physicalSeen) {
@@ -483,7 +483,7 @@ function Get-PcHealthMemory {
     }
 
     if ((100.0 - $usedPct) -lt 10 -or $pageWarn) {
-        return (New-PcResult -Category 'Memory' -Status 'Warn' -Summary 'Memory is nearly full right now.' -Detail $details -Advice 'Close apps you are not using, then restart the PC.')
+        return (New-PcResult -Category 'Memory' -Status 'Warn' -Summary 'Memory is nearly full right now.' -Detail $details -Advice 'Close apps you''re not using, then restart the PC.')
     }
     return (New-PcResult -Category 'Memory' -Status 'Ok' -Summary 'Memory has room to spare.' -Detail $details)
 }
@@ -722,7 +722,7 @@ function Get-PcHealthDevices {
         return (New-PcResult -Category 'Devices' -Status 'Fail' -Summary ($problems.Count.ToString() + ' devices have a problem.') -Detail $details -Advice 'Open Device Manager and update drivers for the devices listed. Restart after each update.')
     }
     if ($problems.Count -ge 1) {
-        return (New-PcResult -Category 'Devices' -Status 'Warn' -Summary ((Format-PcCount $problems.Count 'device has' 'devices have') + ' a problem.') -Detail $details -Advice 'Update the driver for the problem device. See Details for its name.')
+        return (New-PcResult -Category 'Devices' -Status 'Warn' -Summary ((Format-PcCount $problems.Count 'device has' 'devices have') + ' a problem.') -Detail $details -Advice 'Update the driver for that device. Run pchealth -Details to see its name.')
     }
     return (New-PcResult -Category 'Devices' -Status 'Ok' -Summary 'No device problems were found.' -Detail $details)
 }
@@ -973,7 +973,7 @@ function Get-PcHealthStartup {
         $details += ('Startup list: ' + ($show -join ', ') + '.')
     }
     if ($items.Count -gt 15) {
-        return (New-PcResult -Category 'Startup' -Status 'Warn' -Summary 'Many programs start with Windows. This can make startup slow.' -Detail $details -Advice 'In Task Manager, turn off startup apps you do not need right away.')
+        return (New-PcResult -Category 'Startup' -Status 'Warn' -Summary 'Many programs start with Windows. This can make startup slow.' -Detail $details -Advice 'Turn off startup apps you do not need right away, in Task Manager.')
     }
     return (New-PcResult -Category 'Startup' -Status 'Ok' -Summary 'Startup programs look fine.' -Detail $details)
 }
@@ -1294,7 +1294,7 @@ function Invoke-PcHealthMain {
         }
         if ($script:PcAdminDenied) {
             Write-Output ''
-            Write-Output 'Administrator rights were not given. Some checks were skipped.'
+            Write-Output 'You said no to admin, so some checks were skipped.'
         }
     }
 

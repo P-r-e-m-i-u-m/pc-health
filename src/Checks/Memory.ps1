@@ -29,7 +29,7 @@ function Get-PcHealthMemory {
     }
 
     if ((100.0 - $usedPct) -lt 10 -or $pageWarn) {
-        return (New-PcResult -Category 'Memory' -Status 'Warn' -Summary 'Memory is nearly full right now.' -Detail $details -Advice 'Close apps you are not using, then restart the PC.')
+        return (New-PcResult -Category 'Memory' -Status 'Warn' -Summary 'Memory is nearly full right now.' -Detail $details -Advice 'Close apps you''re not using, then restart the PC.')
     }
     return (New-PcResult -Category 'Memory' -Status 'Ok' -Summary 'Memory has room to spare.' -Detail $details)
 }

@@ -135,7 +135,7 @@ function Invoke-PcHealthMain {
         }
         if ($script:PcAdminDenied) {
             Write-Output ''
-            Write-Output 'Administrator rights were not given. Some checks were skipped.'
+            Write-Output 'You said no to admin, so some checks were skipped.'
         }
     }
 

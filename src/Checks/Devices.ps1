@@ -54,7 +54,7 @@ function Get-PcHealthDevices {
         return (New-PcResult -Category 'Devices' -Status 'Fail' -Summary ($problems.Count.ToString() + ' devices have a problem.') -Detail $details -Advice 'Open Device Manager and update drivers for the devices listed. Restart after each update.')
     }
     if ($problems.Count -ge 1) {
-        return (New-PcResult -Category 'Devices' -Status 'Warn' -Summary ((Format-PcCount $problems.Count 'device has' 'devices have') + ' a problem.') -Detail $details -Advice 'Update the driver for the problem device. See Details for its name.')
+        return (New-PcResult -Category 'Devices' -Status 'Warn' -Summary ((Format-PcCount $problems.Count 'device has' 'devices have') + ' a problem.') -Detail $details -Advice 'Update the driver for that device. Run pchealth -Details to see its name.')
     }
     return (New-PcResult -Category 'Devices' -Status 'Ok' -Summary 'No device problems were found.' -Detail $details)
 }
