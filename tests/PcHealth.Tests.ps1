@@ -349,8 +349,9 @@ Describe 'Admin relaunch (mocked Start-Process)' {
             $fake | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { }
             return $fake
         }
-        $code = Invoke-PcHealthMain
-        $code | Should -Be 2
+        $combined = @(Invoke-PcHealthMain)
+        $combined[0] | Should -Be 'A new window will open with your results.'
+        $combined[$combined.Count - 1] | Should -Be 2
         $script:LaunchBound.Verb | Should -Be 'RunAs'
         $script:LaunchBound.ContainsKey('RedirectStandardOutput') | Should -BeFalse
         $script:LaunchBound.ContainsKey('RedirectStandardError') | Should -BeFalse
