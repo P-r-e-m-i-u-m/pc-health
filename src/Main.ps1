@@ -8,11 +8,19 @@ function Invoke-PcHealthMain {
         [switch]$Report,
         [switch]$NoAdmin,
         [switch]$NoNetwork,
-        [switch]$Help
+        [switch]$Help,
+        [switch]$Fix,
+        [switch]$Undo
     )
     if ($Help) {
         Show-PcHelpText
         return 0
+    }
+    if ($Fix) {
+        return (Invoke-PcHealthFix -Json:$Json)
+    }
+    if ($Undo) {
+        return (Invoke-PcHealthUndo)
     }
 
     $isAdmin = Test-PcIsAdmin
@@ -144,7 +152,7 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help)
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
     if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {

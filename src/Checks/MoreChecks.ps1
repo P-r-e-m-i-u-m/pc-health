@@ -43,6 +43,27 @@ function Get-PcLastRestartDays {
     return ([datetime]::Now - $lastBoot).TotalDays
 }
 
+function Get-PcCpuSample10s {
+    # Read-only 10 second per-process CPU sample via CPU-time deltas.
+    $before = @{}
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try { $before[[string]$p.ProcessName] = [double]$p.CPU } catch { }
+    }
+    Start-Sleep -Seconds 10
+    $rows = @()
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try {
+            $name = [string]$p.ProcessName
+            if (-not $before.ContainsKey($name)) { continue }
+            $delta = [double]$p.CPU - [double]$before[$name]
+            if ($delta -le 0) { continue }
+            $rows += [PSCustomObject]@{ Name = $name; Percent = ($delta / 10.0 * 100.0) }
+        }
+        catch { }
+    }
+    return @($rows | Sort-Object -Property Percent -Descending | Select-Object -First 5)
+}
+
 function Get-PcHealthDiskErrors {
     $count = Get-PcDiskEventCount7Days
     $details = @(('Disk errors in the last 7 days: {0}.' -f $count))

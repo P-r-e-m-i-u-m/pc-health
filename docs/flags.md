@@ -14,6 +14,19 @@ pchealth -Help       # show the short help
 
 Two things worth knowing. `-Json` never pops up the admin prompt, because a script using JSON output usually can't deal with a popup in the middle. And the exit code means something: `0` healthy, `1` something needs attention, `2` a serious problem.
 
+pchealth never changes anything unless you run -Fix and say yes. Plain runs and -Json stay read-only.
+
+## Cleanup (-Fix and -Undo)
+
+```powershell
+pchealth -Fix    # show a plan, ask before every change
+pchealth -Undo   # put back what the last -Fix changed
+```
+
+`-Fix` lists startup entries, a few safe services, and running background apps, each with why it is suggested and how much RAM it uses now. Press Enter or type anything other than YES and nothing changes for that item. Type `all` at the first prompt to accept the safe group. Before it changes anything, `-Fix` saves the old values to `%LOCALAPPDATA%\PCHealth\undo.json`, and `-Undo` restores them.
+
+What `-Fix` will never touch: Windows services, antivirus (Defender, McAfee, anything else), audio and input drivers, NVIDIA and Lenovo system services, Windows Update, and anything in System32. OneDrive is shown but the default answer stays No. Scheduled tasks are listed for info only and are never disabled. Edge background options can't be changed from outside, so `-Fix` prints one tip instead.
+
 ## Update and uninstall
 
 ```powershell

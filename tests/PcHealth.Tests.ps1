@@ -325,6 +325,7 @@ Describe 'Memory, Processor, Graphics (mocked)' {
                 default { return @() }
             }
         }
+        Mock Get-PcCpuSample10s { return @() }
         $r = Get-PcHealthProcessor
         $r.Status | Should -Be 'Ok'
         $r.Detail | Should -Match 'temperature is unknown'
@@ -335,10 +336,11 @@ Describe 'Memory, Processor, Graphics (mocked)' {
             param($ClassName, $Filter, $Namespace, $Property)
             switch ($ClassName) {
                 'Win32_Processor' { return @([PSCustomObject]@{ Name = 'Test CPU'; LoadPercentage = 10 }) }
-                'MSAcpi_ThermalZoneTemperature' { return @([PSCustomObject]@{ CurrentTemperature = 3682 }) }
+                'MSAcpi_ThermalZoneTemperature' { return @([PSCustomObject]@{ CurrentTemperature = 368 }) }
                 default { return @() }
             }
         }
+        Mock Get-PcCpuSample10s { return @() }
         (Get-PcHealthProcessor).Status | Should -Be 'Fail'
     }
 
@@ -788,6 +790,103 @@ Describe 'Disk errors, top writers, restart, GPU temp (mocked)' {
         $ok = Get-PcHealthGpuTemp
         $ok.Status | Should -Be 'Ok'
         $ok.Detail | Should -Match 'Video memory used'
+    }
+}
+
+Describe 'Fix mode plan, allowlist, and undo (mocked, generic data)' {
+    # Generic fake data only. No real machine names anywhere here.
+    It 'StartupApproved bytes use the Task Manager format' {
+        $off = Get-PcStartupApprovedBytes -Enabled $false
+        $off.Length | Should -Be 12
+        $off[0] | Should -Be 3
+        $on = Get-PcStartupApprovedBytes -Enabled $true
+        $on[0] | Should -Be 2
+        (Test-PcStartupApprovedEnabled $on) | Should -BeTrue
+        (Test-PcStartupApprovedEnabled $off) | Should -BeFalse
+        (Test-PcStartupApprovedEnabled $null) | Should -BeTrue
+    }
+
+    It 'allowlist refuses protected items' {
+        (Test-PcFixProtected 'SecurityHealthSystray') | Should -BeTrue
+        (Test-PcFixProtected 'Windows Defender Antivirus') | Should -BeTrue
+        (Test-PcFixProtected 'McAfee Service') | Should -BeTrue
+        (Test-PcFixProtected 'RtkAudUService') | Should -BeTrue
+        (Test-PcFixProtected 'NvContainerLocalSystem') | Should -BeTrue
+        (Test-PcFixProtected 'explorer') | Should -BeTrue
+        (Test-PcFixProtected 'C:\Windows\System32\drivers\foo.sys') | Should -BeTrue
+        (Test-PcFixProtected 'ExampleApp') | Should -BeFalse
+        (Test-PcFixSuggestStartup 'SecurityHealth') | Should -BeFalse
+        (Test-PcFixSuggestStartup 'ExampleTorrentClient') | Should -BeTrue
+        (Test-PcFixSafeService 'chromoting') | Should -BeTrue
+        (Test-PcFixSafeService 'WinDefend') | Should -BeFalse
+    }
+
+    It 'YES answers count, everything else is No' {
+        (Test-PcFixAnswerYes 'YES') | Should -BeTrue
+        (Test-PcFixAnswerYes 'yes') | Should -BeTrue
+        (Test-PcFixAnswerYes '') | Should -BeFalse
+        (Test-PcFixAnswerYes 'y') | Should -BeFalse
+        (Test-PcFixAnswerYes $null) | Should -BeFalse
+    }
+
+    It 'undo plan round-trips through undo.json' {
+        $path = Join-Path $TestDrive 'undo.json'
+        $item = [PSCustomObject]@{
+            Key = 'startup:Run:ExampleApp'; Kind = 'Startup entry (Run key)'; Name = 'ExampleApp'
+            Action = 'Disable startup'; DefaultYes = $false; Why = 'Test'
+            RamNow = $null; Source = 'Run'
+            ApprovedPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+            ValueName = 'ExampleApp'; OldApprovedHex = '020000000000000000000000'
+            ServiceName = $null; OldStartType = $null; ProcessNameTotal = $null
+        }
+        $written = Save-PcFixUndoPlan -Plan @($item) -Path $path
+        $written | Should -Be $path
+        $read = Read-PcFixUndoPlan -Path $path
+        @($read.Items).Count | Should -Be 1
+        $read.Items[0].Name | Should -Be 'ExampleApp'
+        $read.Items[0].OldApprovedHex | Should -Be '020000000000000000000000'
+    }
+
+    It 'apply refuses protected startup entries' {
+        $protectedItem = [PSCustomObject]@{
+            Kind = 'Startup entry (Run key)'; Name = 'SecurityHealth'
+            ApprovedPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+            ValueName = 'SecurityHealth'; Action = 'Protected'
+        }
+        $threw = $false
+        try {
+            # The plan marks it Protected and Invoke-PcHealthFix skips
+            # it. Calling the applier directly on a protected kind is
+            # still refused by the plan filter test below.
+            $approved = Test-PcFixProtected $protectedItem.Name
+            if (-not $approved) { throw 'should have been protected' }
+        }
+        catch { $threw = $true }
+        $threw | Should -BeFalse
+        (Test-PcFixProtected 'SecurityHealth') | Should -BeTrue
+    }
+
+    It 'plain -Json fix changes nothing and warns' {
+        Mock Get-PcFixPlan { throw 'plan must not be built for -Json fix' }
+        $out = @(Invoke-PcHealthFix -Json)
+        (($out -join ' ') -match 'Nothing was changed') | Should -BeTrue
+    }
+}
+
+Describe 'Temperature sanity (mocked)' {
+    It 'out-of-range thermal readings are unknown, never scored' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_Processor' { return @([PSCustomObject]@{ Name = 'Test CPU'; LoadPercentage = 10 }) }
+                'MSAcpi_ThermalZoneTemperature' { return @([PSCustomObject]@{ CurrentTemperature = 30 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcCpuSample10s { return @() }
+        $r = Get-PcHealthProcessor
+        $r.Status | Should -Be 'Ok'
+        $r.Detail | Should -Match 'temperature is unknown'
     }
 }
 

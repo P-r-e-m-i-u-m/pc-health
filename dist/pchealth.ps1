@@ -28,6 +28,13 @@
 .PARAMETER NoNetwork
     Skips the internet check. Nothing is checked online.
 
+.PARAMETER Fix
+    Shows a plan of startup and background cleanups. Asks before every
+    change, default No. Plain pchealth never changes anything.
+
+.PARAMETER Undo
+    Restores what the last -Fix run saved in undo.json.
+
 .PARAMETER Help
     Shows this help text.
 
@@ -50,7 +57,9 @@ param(
     [switch]$Report,
     [switch]$NoAdmin,
     [switch]$NoNetwork,
-    [switch]$Help
+    [switch]$Help,
+    [switch]$Fix,
+    [switch]$Undo
 )
 
 $script:PcHealthVersion = '1.0.0'
@@ -837,6 +846,27 @@ function Get-PcLastRestartDays {
     return ([datetime]::Now - $lastBoot).TotalDays
 }
 
+function Get-PcCpuSample10s {
+    # Read-only 10 second per-process CPU sample via CPU-time deltas.
+    $before = @{}
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try { $before[[string]$p.ProcessName] = [double]$p.CPU } catch { }
+    }
+    Start-Sleep -Seconds 10
+    $rows = @()
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try {
+            $name = [string]$p.ProcessName
+            if (-not $before.ContainsKey($name)) { continue }
+            $delta = [double]$p.CPU - [double]$before[$name]
+            if ($delta -le 0) { continue }
+            $rows += [PSCustomObject]@{ Name = $name; Percent = ($delta / 10.0 * 100.0) }
+        }
+        catch { }
+    }
+    return @($rows | Sort-Object -Property Percent -Descending | Select-Object -First 5)
+}
+
 function Get-PcHealthDiskErrors {
     $count = Get-PcDiskEventCount7Days
     $details = @(('Disk errors in the last 7 days: {0}.' -f $count))
@@ -924,6 +954,587 @@ function Get-PcNvidiaSmiInfo {
     return [PSCustomObject]@{ TemperatureC = $temp; MemoryUsedMB = $used; MemoryTotalMB = $total }
 }
 
+# Opt-in fix mode (-Fix / -Undo). Plain pchealth and -Json never touch
+# this file's actions. Every change asks first, default answer No,
+# and every old value is saved to undo.json before anything changes.
+
+$script:PcFixApprovedRunPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+$script:PcFixApprovedRun32Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run32'
+$script:PcFixApprovedFolderPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+
+function Get-PcStartupApprovedBytes {
+    # Task Manager format: 12 bytes, first byte 2 = enabled, 3 = disabled.
+    param([Parameter(Mandatory = $true)][bool]$Enabled)
+    $bytes = New-Object byte[] 12
+    if ($Enabled) { $bytes[0] = 2 } else { $bytes[0] = 3 }
+    return ,$bytes
+}
+
+function Test-PcStartupApprovedEnabled {
+    param([AllowNull()]$Bytes)
+    if (($null -eq $Bytes) -or ($Bytes.Length -lt 1)) { return $true }
+    return ([byte]$Bytes[0] -eq 2)
+}
+
+function Get-PcStartupApprovedPath {
+    param([Parameter(Mandatory = $true)][string]$Source)
+    switch ($Source) {
+        'Run32' { return $script:PcFixApprovedRun32Path }
+        'StartupFolder' { return $script:PcFixApprovedFolderPath }
+        default { return $script:PcFixApprovedRunPath }
+    }
+}
+
+# Names and substrings that are never suggested, never changed.
+# Windows services, antivirus, audio/input drivers, GPU vendor
+# services, and system components live here. Matching is substring,
+# case-insensitive, so variants like RealtekService still match.
+$script:PcFixNeverTouch = @(
+    'SecurityHealth', 'Windows Defender', 'Defender', 'McAfee', 'WinDefend',
+    'Norton', 'Avast', 'AVG', 'Kaspersky', 'Bitdefender', 'ESET',
+    'Realtek', 'RtkAudUService', 'Rtk', 'Audio Service',
+    'NVIDIA', 'NvContainer', 'NvTelemetry', 'Touchpad', 'Synaptics', 'ELAN',
+    'Lenovo', 'ImController', 'UDClient', 'Windows Update', 'wuauserv',
+    'explorer', 'dwm', 'csrss', 'svchost', 'lsass', 'winlogon', 'System32',
+    'SearchIndexer', 'Winmgmt', 'EventLog', 'RpcEptMapper', 'DcomLaunch'
+)
+
+# Apps that are fine to suggest disabling at startup when found.
+$script:PcFixSuggestStartup = @(
+    'utorrent', 'bittorrent', 'qBittorrent', 'transmission', 'deluge',
+    'Docker Desktop', 'Ollama', 'Spotify', 'Discord', 'Steam', 'Rainmeter',
+    'LocalSend', 'Comet', 'Brave', 'Opera', 'MicrosoftEdgeAutoLaunch',
+    'Adobe', 'Dropbox', 'Zoom', 'Teams', 'Skype', 'Slack'
+)
+
+$script:PcFixSafeServices = @('chromoting')
+
+function Test-PcFixProtected {
+    param([AllowNull()][AllowEmptyString()][string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    $lower = $Name.ToLowerInvariant()
+    foreach ($word in @($script:PcFixNeverTouch)) {
+        if ($lower.Contains($word.ToLowerInvariant())) { return $true }
+    }
+    if ($lower -match 'system32') { return $true }
+    return $false
+}
+
+function Test-PcFixSuggestStartup {
+    param([AllowNull()][AllowEmptyString()][string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if (Test-PcFixProtected $Name) { return $false }
+    $lower = $Name.ToLowerInvariant()
+    foreach ($word in @($script:PcFixSuggestStartup)) {
+        if ($lower.Contains($word.ToLowerInvariant())) { return $true }
+    }
+    return $false
+}
+
+function Test-PcFixSafeService {
+    param([AllowNull()][AllowEmptyString()][string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if (Test-PcFixProtected $Name) { return $false }
+    $lower = $Name.ToLowerInvariant()
+    foreach ($word in @($script:PcFixSafeServices)) {
+        if ($lower.Contains($word.ToLowerInvariant())) { return $true }
+    }
+    return $false
+}
+
+function Get-PcRegistryValueSafe {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Name
+    )
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return $null }
+        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
+        return $item.$Name
+    }
+    catch {
+        return $null
+    }
+}
+
+function Set-PcRegistryValueSafe {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Name,
+        $Value
+    )
+    if (-not (Test-Path -LiteralPath $Path)) {
+        New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
+    }
+    Set-ItemProperty -LiteralPath $Path -Name $Name -Value $Value -Type Binary -ErrorAction Stop
+}
+
+function Get-PcStartupApprovedValue {
+    param(
+        [Parameter(Mandatory = $true)][string]$ApprovedPath,
+        [Parameter(Mandatory = $true)][string]$ValueName
+    )
+    return (Get-PcRegistryValueSafe -Path $ApprovedPath -Name $ValueName)
+}
+
+function Set-PcStartupApproved {
+    param(
+        [Parameter(Mandatory = $true)][string]$ApprovedPath,
+        [Parameter(Mandatory = $true)][string]$ValueName,
+        [Parameter(Mandatory = $true)][bool]$Enabled
+    )
+    $bytes = Get-PcStartupApprovedBytes -Enabled $Enabled
+    Set-PcRegistryValueSafe -Path $ApprovedPath -Name $ValueName -Value $bytes
+}
+
+function Get-PcFixUndoPath {
+    $base = $env:LOCALAPPDATA
+    if ([string]::IsNullOrWhiteSpace($base)) { $base = Join-Path $env:USERPROFILE 'AppData\Local' }
+    return (Join-Path $base 'PCHealth\undo.json')
+}
+
+function Save-PcFixUndoPlan {
+    param(
+        [Parameter(Mandatory = $true)]$Plan,
+        [string]$Path = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-PcFixUndoPath }
+    $dir = Split-Path -Parent $Path
+    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $obj = [PSCustomObject]@{
+        Tool      = 'pc-health'
+        Version   = $script:PcHealthVersion
+        SavedAt   = (Get-Date).ToString('o')
+        Items     = @($Plan)
+    }
+    $json = $obj | ConvertTo-Json -Depth 6
+    $encoding = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $json, $encoding)
+    return $Path
+}
+
+function Read-PcFixUndoPlan {
+    param([string]$Path = '')
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-PcFixUndoPath }
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $parsed = (Get-Content -LiteralPath $Path -Raw) | ConvertFrom-Json
+    return $parsed
+}
+
+function Get-PcFixPlan {
+    # Build the candidate list. Read-only: nothing is changed here.
+    $plan = @()
+    foreach ($entry in @(Get-PcFixStartupEntries)) {
+        $name = [string]$entry.Name
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        $protected = Test-PcFixProtected $name
+        $suggested = Test-PcFixSuggestStartup $name
+        $isOneDrive = ($name -match 'OneDrive')
+        $kind = 'Startup entry (folder shortcut)'
+        if ($entry.Source -eq 'Run') { $kind = 'Startup entry (Run key)' }
+        if ($entry.Source -eq 'Run32') { $kind = 'Startup entry (Run32 key)' }
+        $why = 'This app starts with Windows and uses a little background time and power.'
+        if ($protected) { $why = 'Kept. This is a Windows or driver part, so I never touch it.' }
+        elseif ($isOneDrive) { $why = 'File sync starts too. It can be useful, so the default answer stays No.' }
+        elseif (-not $suggested) { $why = 'Shown for info. I only suggest turning off well known background apps.' }
+        $ramText = $null
+        try { $ramText = Get-PcFixRunningRamText -ProcessHint $name } catch { $ramText = $null }
+        $plan += [PSCustomObject]@{
+            Key            = ('startup:' + $entry.Source + ':' + $name)
+            Kind           = $kind
+            Name           = $name
+            Action         = $(if ($protected) { 'Protected' } elseif (($suggested -or $isOneDrive)) { 'Disable startup' } else { 'Info only' })
+            DefaultYes     = $false
+            Why            = $why
+            RamNow         = $ramText
+            Source         = [string]$entry.Source
+            ApprovedPath   = (Get-PcStartupApprovedPath ([string]$entry.Source))
+            ValueName      = $name
+            OldApprovedHex = $(try { $v = Get-PcStartupApprovedValue -ApprovedPath (Get-PcStartupApprovedPath ([string]$entry.Source)) -ValueName $name; if ($null -eq $v) { $null } else { (($v | ForEach-Object { '{0:X2}' -f $_ }) -join '') } } catch { $null })
+            ServiceName    = $null
+            OldStartType   = $null
+            ProcessNameTotal = $null
+        }
+    }
+
+    foreach ($svc in @(Get-PcFixAutoServices)) {
+        $svcName = [string]$svc.Name
+        if (Test-PcFixProtected $svcName) { continue }
+        $safe = Test-PcFixSafeService $svcName
+        $display = ConvertTo-PcSafeText ([string]$svc.DisplayName)
+        $title = $(if ([string]::IsNullOrWhiteSpace($display)) { $svcName } else { $display })
+        $plan += [PSCustomObject]@{
+            Key            = ('service:' + $svcName)
+            Kind           = 'Service'
+            Name           = $title
+            Action         = $(if ($safe) { 'Set Manual and stop' } else { 'Info only' })
+            DefaultYes     = $false
+            Why            = $(if ($safe) { 'This service starts with Windows but rarely needs to. Manual still lets you start it when needed.' } else { 'Shown for info. I only change services I know are safe to make Manual.' })
+            RamNow         = $null
+            Source         = 'Service'
+            ApprovedPath   = $null
+            ValueName      = $null
+            OldApprovedHex = $null
+            ServiceName    = $svcName
+            OldStartType   = 2
+            ProcessNameTotal = $null
+        }
+    }
+
+    foreach ($proc in @(Get-PcFixBackgroundProcesses)) {
+        $pname = [string]$proc.Name
+        if (Test-PcFixProtected $pname) { continue }
+        $plan += [PSCustomObject]@{
+            Key            = ('process:' + $pname)
+            Kind           = 'Running app'
+            Name           = $pname
+            Action         = 'Close app'
+            DefaultYes     = $false
+            Why            = 'This app is running now. Closing it frees memory until you open it again. Save your work first.'
+            RamNow         = $(try { '{0:N1} MB of RAM now' -f ([double]$proc.WorkingSetMB) } catch { $null })
+            Source         = 'Process'
+            ApprovedPath   = $null
+            ValueName      = $null
+            OldApprovedHex = $null
+            ServiceName    = $null
+            OldStartType   = $null
+            ProcessNameTotal = $pname
+        }
+    }
+    return $plan
+}
+
+function Get-PcFixStartupEntries {
+    $entries = @()
+    $seen = @{}
+    foreach ($e in @(Get-PcFixRunEntries -Source 'Run')) {
+        $k = ('Run|' + ([string]$e.Name).ToLowerInvariant())
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $entries += $e
+    }
+    foreach ($e in @(Get-PcFixRunEntries -Source 'Run32')) {
+        $k = ('Run32|' + ([string]$e.Name).ToLowerInvariant())
+        if ($seen.ContainsKey($k)) { continue }
+        $seen[$k] = $true
+        $entries += $e
+    }
+    $folder = Join-Path ([Environment]::GetFolderPath('Startup')) ''
+    try {
+        if (Test-Path -LiteralPath $folder) {
+            foreach ($item in @(Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name)) {
+                $k = ('StartupFolder|' + ([string]$item).ToLowerInvariant())
+                if ($seen.ContainsKey($k)) { continue }
+                $seen[$k] = $true
+                $entries += [PSCustomObject]@{ Name = [string]$item; Source = 'StartupFolder'; Command = '' }
+            }
+        }
+    }
+    catch { }
+    return $entries
+}
+
+function Get-PcFixRunEntries {
+    param([Parameter(Mandatory = $true)][string]$Source)
+    $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if ($Source -eq 'Run32') { $path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run32' }
+    $results = @()
+    try {
+        if (-not (Test-Path -LiteralPath $path)) { return @() }
+        $props = (Get-ItemProperty -LiteralPath $path -ErrorAction Stop).PSObject.Properties
+        foreach ($prop in $props) {
+            if ($prop.Name -like 'PS*') { continue }
+            $results += [PSCustomObject]@{ Name = [string]$prop.Name; Source = $Source; Command = [string]$prop.Value }
+        }
+    }
+    catch { }
+    return $results
+}
+
+# Fix mode, part 2: live data probes, prompts, apply, and undo.
+# Split from FixMode.ps1 so each file stays easy to read.
+
+function Get-PcFixRunningRamText {
+    param([AllowNull()][AllowEmptyString()][string]$ProcessHint)
+    if ([string]::IsNullOrWhiteSpace($ProcessHint)) { return $null }
+    $hint = $ProcessHint.ToLowerInvariant()
+    $total = 0.0
+    $found = $false
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        try {
+            if (([string]$p.ProcessName).ToLowerInvariant().Contains($hint) -or $hint.Contains(([string]$p.ProcessName).ToLowerInvariant())) {
+                $total += [double]$p.WorkingSet64 / 1048576.0
+                $found = $true
+            }
+        }
+        catch { }
+    }
+    if (-not $found) { return $null }
+    return ('{0:N1} MB of RAM now' -f $total)
+}
+
+function Get-PcFixAutoServices {
+    $services = @(Get-PcCim -ClassName 'Win32_Service' -Filter 'StartMode="Auto"')
+    $results = @()
+    foreach ($s in $services) {
+        $state = ''
+        try { $state = [string]$s.State } catch { $state = '' }
+        $results += [PSCustomObject]@{
+            Name        = [string]$s.Name
+            DisplayName = [string]$s.DisplayName
+            State       = $state
+            PathName    = [string]$s.PathName
+        }
+    }
+    return $results
+}
+
+function Get-PcFixBackgroundProcesses {
+    $names = @('msedge', 'msedgewebview2', 'chrome', 'brave', 'opera', 'docker', 'ollama', 'spotify', 'discord', 'steam', 'onedrive')
+    $results = @()
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+        $lower = ([string]$p.ProcessName).ToLowerInvariant()
+        $hit = $false
+        foreach ($n in $names) { if ($lower -eq $n) { $hit = $true } }
+        if (-not $hit) { continue }
+        if (Test-PcFixProtected ([string]$p.ProcessName)) { continue }
+        $mb = 0.0
+        try { $mb = [double]$p.WorkingSet64 / 1048576.0 } catch { $mb = 0.0 }
+        $results += [PSCustomObject]@{ Name = [string]$p.ProcessName; WorkingSetMB = $mb }
+    }
+    return @($results | Sort-Object -Property WorkingSetMB -Descending)
+}
+
+function Get-PcFixScheduledTasks {
+    $tasks = @()
+    try {
+        $all = @(Get-ScheduledTask -ErrorAction Stop)
+        foreach ($t in $all) {
+            $tasks += [PSCustomObject]@{ TaskName = [string]$t.TaskName; TaskPath = [string]$t.TaskPath }
+        }
+    }
+    catch { }
+    return $tasks
+}
+
+function Test-PcFixAnswerYes {
+    param([AllowNull()][AllowEmptyString()][string]$Answer)
+    if ($null -eq $Answer) { return $false }
+    return ([string]$Answer).Trim().ToLowerInvariant() -eq 'yes'
+}
+
+function Invoke-PcFixUserPrompt {
+    # Isolated so tests can mock it. Returns the raw answer string.
+    param([Parameter(Mandatory = $true)][string]$PromptText)
+    return (Read-Host $PromptText)
+}
+
+function Invoke-PcFixApplyItem {
+    param([Parameter(Mandatory = $true)]$Item)
+    switch ([string]$Item.Kind) {
+        'Service' {
+            $svc = Get-Service -Name ([string]$Item.ServiceName) -ErrorAction Stop
+            Set-Service -Name ([string]$Item.ServiceName) -StartupType Manual -ErrorAction Stop
+            if ($svc.Status -eq 'Running') { Stop-Service -Name ([string]$Item.ServiceName) -ErrorAction Stop }
+            return $true
+        }
+        'Running app' {
+            Stop-Process -Name ([string]$Item.ProcessNameTotal) -ErrorAction Stop
+            return $true
+        }
+        default {
+            Set-PcStartupApproved -ApprovedPath ([string]$Item.ApprovedPath) -ValueName ([string]$Item.ValueName) -Enabled $false
+            return $true
+        }
+    }
+}
+
+function Invoke-PcFixUndoItem {
+    param([Parameter(Mandatory = $true)]$Item)
+    switch ([string]$Item.Kind) {
+        'Service' {
+            Set-Service -Name ([string]$Item.ServiceName) -StartupType Automatic -ErrorAction Stop
+            return $true
+        }
+        'Running app' {
+            return $false
+        }
+        default {
+            $oldHex = [string]$Item.OldApprovedHex
+            if ([string]::IsNullOrWhiteSpace($oldHex)) {
+                # No saved value meant the entry had no StartupApproved
+                # record, which Task Manager treats as enabled.
+                Set-PcStartupApproved -ApprovedPath ([string]$Item.ApprovedPath) -ValueName ([string]$Item.ValueName) -Enabled $true
+            }
+            else {
+                $bytes = New-Object byte[] ($oldHex.Length / 2)
+                for ($i = 0; $i -lt $bytes.Length; $i++) {
+                    $bytes[$i] = [Convert]::ToByte($oldHex.Substring($i * 2, 2), 16)
+                }
+                Set-PcRegistryValueSafe -Path ([string]$Item.ApprovedPath) -Name ([string]$Item.ValueName) -Value $bytes
+            }
+            return $true
+        }
+    }
+}
+
+function Show-PcFixUndoSummary {
+    param([Parameter(Mandatory = $true)]$Results)
+    $lines = @()
+    foreach ($r in @($Results)) { $lines += [string]$r }
+    return $lines
+}
+
+function Invoke-PcHealthUndo {
+    $plan = Read-PcFixUndoPlan
+    if ($null -eq $plan -or $null -eq $plan.Items -or @($plan.Items).Count -eq 0) {
+        Write-Output 'Nothing to undo. No saved fix was found.'
+        return 0
+    }
+    Write-Output 'Restoring what -Fix changed...'
+    Write-Output ''
+    $done = @()
+    $skipped = @()
+    foreach ($item in @($plan.Items)) {
+        try {
+            $ok = Invoke-PcFixUndoItem -Item $item
+            if ($ok) {
+                $done += ('Restored: ' + [string]$item.Name)
+            }
+            else {
+                $skipped += ('Not restored (was closed, not changed): ' + [string]$item.Name)
+            }
+        }
+        catch {
+            $skipped += ('Could not restore: ' + [string]$item.Name)
+        }
+    }
+    foreach ($line in $done) { Write-Output $line }
+    foreach ($line in $skipped) { Write-Output $line }
+    Write-Output ''
+    Write-Output (('Restored {0}.' -f $done.Count))
+    return 0
+}
+
+function Invoke-PcHealthFix {
+    param([switch]$Json)
+    if ($Json) {
+        # -Json stays read-only by design. Fix needs a person at the
+        # keyboard, so JSON callers get no changes and no prompts.
+        Write-Output 'Fix mode needs a normal run (not -Json). Nothing was changed.'
+        return 1
+    }
+
+    $plan = @(Get-PcFixPlan)
+    Write-Output 'I found these things that start with Windows or run in the background.'
+    Write-Output 'Nothing changes until you type YES for a single item (or "all" for the safe group).'
+    Write-Output 'The default answer is No. Press Enter to skip.'
+    Write-Output ''
+
+    $cpuLow = $false
+    $ramLow = $false
+    try {
+        $os = @(Get-PcCim -ClassName 'Win32_OperatingSystem') | Select-Object -First 1
+        if ($null -ne $os) {
+            $total = [double]$os.TotalVisibleMemorySize
+            $free = [double]$os.FreePhysicalMemory
+            if (($total -gt 0) -and ((($total - $free) * 100.0 / $total) -lt 60)) { $ramLow = $true }
+        }
+    }
+    catch { }
+    try {
+        $cpu = @(Get-PcCim -ClassName 'Win32_Processor') | Select-Object -First 1
+        if (($null -ne $cpu) -and ($null -ne $cpu.LoadPercentage) -and ([int]$cpu.LoadPercentage -lt 20)) { $cpuLow = $true }
+    }
+    catch { }
+    if ($cpuLow -and $ramLow) {
+        Write-Output 'Honest note: nothing here is running wild right now (CPU and RAM look low).'
+        Write-Output 'These changes only trim background load a little. They will not make a bad PC fast.'
+        Write-Output ''
+    }
+
+    $safeGroup = @($plan | Where-Object { $_.Action -eq 'Disable startup' -or $_.Action -eq 'Set Manual and stop' })
+    $chosenKeys = @{}
+    if ($safeGroup.Count -gt 0) {
+        $answer = Invoke-PcFixUserPrompt ('Type "all" to change the {0} safe items below, or press Enter to pick one by one: ' -f $safeGroup.Count)
+        if (([string]$answer).Trim().ToLowerInvariant() -eq 'all') {
+            foreach ($item in $safeGroup) { $chosenKeys[[string]$item.Key] = $true }
+        }
+    }
+
+    $number = 0
+    foreach ($item in $plan) {
+        $number++
+        Write-Output ('{0}. {1} - {2}' -f $number, $item.Name, $item.Kind)
+        Write-Output ('   Action: {0}' -f $item.Action)
+        Write-Output ('   Why: {0}' -f $item.Why)
+        if (-not [string]::IsNullOrWhiteSpace([string]$item.RamNow)) {
+            Write-Output ('   Using now: {0}' -f $item.RamNow)
+        }
+        if ($item.Action -eq 'Protected' -or $item.Action -eq 'Info only') {
+            Write-Output '   I will not change this one.'
+            Write-Output ''
+            continue
+        }
+        if ($item.Kind -eq 'Running app') {
+            Write-Output '   Save your work in this app first. It will close.'
+            if (([string]$item.Name).ToLowerInvariant() -eq 'msedgewebview2') {
+                Write-Output '   Note: this also closes widgets inside other apps.'
+            }
+        }
+        $already = $chosenKeys.ContainsKey([string]$item.Key)
+        if (-not $already) {
+            $answer = Invoke-PcFixUserPrompt ('Change this one? Type YES to change, anything else keeps it as is: ')
+            if (Test-PcFixAnswerYes $answer) { $chosenKeys[[string]$item.Key] = $true }
+        }
+        else {
+            Write-Output '   You picked "all" for the safe group.'
+        }
+        Write-Output ''
+    }
+
+    Write-Output 'One thing I cannot change for you: in Edge, open edge://settings/system and turn off "Start up faster" and "Continue running background apps when Microsoft Edge is closed".'
+    $tasks = @(Get-PcFixScheduledTasks)
+    if ($tasks.Count -gt 0) {
+        Write-Output ('For info only, {0} scheduled tasks exist (updaters and such). I never disable tasks.' -f $tasks.Count)
+    }
+    Write-Output ''
+
+    $toApply = @($plan | Where-Object { $chosenKeys.ContainsKey([string]$_.Key) -and $_.Action -ne 'Protected' -and $_.Action -ne 'Info only' })
+    if ($toApply.Count -eq 0) {
+        Write-Output 'Nothing changed. Run pchealth -Fix again any time.'
+        return 0
+    }
+
+    $savedPath = Save-PcFixUndoPlan -Plan $toApply
+    Write-Output ('Old settings saved to: ' + $savedPath)
+    Write-Output 'Run pchealth -Undo to put them back.'
+    Write-Output ''
+
+    $done = @()
+    $failed = @()
+    foreach ($item in $toApply) {
+        try {
+            $ok = Invoke-PcFixApplyItem -Item $item
+            if ($ok) { $done += ('Changed: ' + $item.Name) }
+            else { $failed += ('Skipped: ' + $item.Name) }
+        }
+        catch {
+            $failed += ('Could not change: ' + $item.Name)
+        }
+    }
+    foreach ($line in $done) { Write-Output $line }
+    foreach ($line in $failed) { Write-Output $line }
+    Write-Output ''
+    Write-Output (('Changed {0} thing(s).' -f $done.Count))
+    if (@($failed).Count -gt 0) {
+        foreach ($line in $failed) { Write-Output $line }
+    }
+    return 0
+}
+
 # Memory (RAM) and page file check.
 
 function Get-PcHealthMemory {
@@ -980,7 +1591,10 @@ function Get-PcHealthProcessor {
         $zones = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSAcpi_ThermalZoneTemperature')
         $zone = $zones | Select-Object -First 1
         if (($null -ne $zone) -and ($null -ne $zone.CurrentTemperature)) {
-            $tempC = ([double]$zone.CurrentTemperature / 10.0) - 273.15
+            # CurrentTemperature is already Kelvin on this class (not
+            # tenths). A reading of -243 C means the unit was wrong.
+            $tempC = [double]$zone.CurrentTemperature - 273.15
+            if (($tempC -lt 0) -or ($tempC -gt 120)) { $tempC = $null }
         }
     }
     catch {
@@ -991,6 +1605,15 @@ function Get-PcHealthProcessor {
     }
     else {
         $details += 'Processor temperature is unknown on this PC.'
+    }
+
+    $cpuSample = $null
+    try { $cpuSample = Get-PcCpuSample10s } catch { $cpuSample = $null }
+    if ($null -ne $cpuSample) {
+        $details += 'Top programs by CPU use over the last 10 seconds:'
+        foreach ($s in @($cpuSample)) {
+            $details += ('{0} used about {1:N1}% CPU.' -f $s.Name, [double]$s.Percent)
+        }
     }
 
     if (($null -ne $tempC) -and ($tempC -ge 95)) {
@@ -1650,6 +2273,9 @@ function Show-PcHelpText {
         '  pchealth -Details',
         '  pchealth -Json -NoNetwork',
         '',
+        'pchealth -Fix  Show a cleanup plan. Asks before every change.',
+        'pchealth -Undo Restore what the last -Fix saved.',
+        '',
         'pchealth only reads information. It never changes your PC.',
         'Exit codes: 0 = healthy, 1 = something needs attention, 2 = serious problem.'
     )
@@ -1666,11 +2292,19 @@ function Invoke-PcHealthMain {
         [switch]$Report,
         [switch]$NoAdmin,
         [switch]$NoNetwork,
-        [switch]$Help
+        [switch]$Help,
+        [switch]$Fix,
+        [switch]$Undo
     )
     if ($Help) {
         Show-PcHelpText
         return 0
+    }
+    if ($Fix) {
+        return (Invoke-PcHealthFix -Json:$Json)
+    }
+    if ($Undo) {
+        return (Invoke-PcHealthUndo)
     }
 
     $isAdmin = Test-PcIsAdmin
@@ -1802,7 +2436,7 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help)
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
     if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {

@@ -24,6 +24,13 @@
 .PARAMETER NoNetwork
     Skips the internet check. Nothing is checked online.
 
+.PARAMETER Fix
+    Shows a plan of startup and background cleanups. Asks before every
+    change, default No. Plain pchealth never changes anything.
+
+.PARAMETER Undo
+    Restores what the last -Fix run saved in undo.json.
+
 .PARAMETER Help
     Shows this help text.
 
@@ -46,7 +53,9 @@ param(
     [switch]$Report,
     [switch]$NoAdmin,
     [switch]$NoNetwork,
-    [switch]$Help
+    [switch]$Help,
+    [switch]$Fix,
+    [switch]$Undo
 )
 
 $script:PcHealthVersion = '1.0.0'

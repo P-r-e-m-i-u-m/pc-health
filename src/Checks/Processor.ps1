@@ -18,7 +18,10 @@ function Get-PcHealthProcessor {
         $zones = @(Get-PcCim -Namespace 'root\wmi' -ClassName 'MSAcpi_ThermalZoneTemperature')
         $zone = $zones | Select-Object -First 1
         if (($null -ne $zone) -and ($null -ne $zone.CurrentTemperature)) {
-            $tempC = ([double]$zone.CurrentTemperature / 10.0) - 273.15
+            # CurrentTemperature is already Kelvin on this class (not
+            # tenths). A reading of -243 C means the unit was wrong.
+            $tempC = [double]$zone.CurrentTemperature - 273.15
+            if (($tempC -lt 0) -or ($tempC -gt 120)) { $tempC = $null }
         }
     }
     catch {
@@ -29,6 +32,15 @@ function Get-PcHealthProcessor {
     }
     else {
         $details += 'Processor temperature is unknown on this PC.'
+    }
+
+    $cpuSample = $null
+    try { $cpuSample = Get-PcCpuSample10s } catch { $cpuSample = $null }
+    if ($null -ne $cpuSample) {
+        $details += 'Top programs by CPU use over the last 10 seconds:'
+        foreach ($s in @($cpuSample)) {
+            $details += ('{0} used about {1:N1}% CPU.' -f $s.Name, [double]$s.Percent)
+        }
     }
 
     if (($null -ne $tempC) -and ($tempC -ge 95)) {
