@@ -49,6 +49,8 @@ A few things to take with a grain of salt. Some PCs don't report temperature at 
 
 Honestly, I've mostly tested this on fresh Windows VMs in CI and with fake data in tests, not on lots of real laptops and old desktops. Odd hardware may confuse it. If you get a strange result, that's likely a bug in my checks. Please report it.
 
+The NVMe SMART log reading (spare, percentage used, media errors) is new and experimental. I tested it on only a few drives, and CI VMs have no NVMe drives at all, so if it looks wrong on yours, please report it with what `pchealth -Details` printed.
+
 ## Contributing
 
 Bugs and false alarms are welcome as issues. If you can, paste what `pchealth -Details` printed (delete anything personal first). Code details are in [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -75,6 +75,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Summary | Should -Match 'healthy'
@@ -91,6 +92,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Fail'
         $r.Advice | Should -Be 'Back up your files today.'
@@ -108,6 +110,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @([PSCustomObject]@{ Name = 'Ollama models'; Bytes = [double](30 * 1073741824) }) }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Fail'
         $r.Advice | Should -Match 'Ollama models'
@@ -126,6 +129,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
         $r.Summary | Should -Be 'A drive is getting full.'
@@ -151,6 +155,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         (Get-PcHealthStorage).Status | Should -Be $Exp
     }
 
@@ -166,6 +171,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
         ($r.Summary -match 'may be failing') | Should -BeFalse
@@ -187,6 +193,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Summary | Should -Be 'Drive is healthy. 100% life left. 39 C.'
@@ -208,6 +215,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $warned = Get-PcHealthStorage
         $warned.Status | Should -Be 'Warn'
         $warned.Detail | Should -Match 'life left: about 15%'
@@ -232,6 +240,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         (Get-PcHealthStorage).Status | Should -Be 'Warn'
         $script:MockTemp = 75
         (Get-PcHealthStorage).Status | Should -Be 'Fail'
@@ -250,6 +259,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         ($r.Status -ne 'Fail') | Should -BeTrue
         $r.Status | Should -Be 'Ok'
@@ -273,6 +283,7 @@ Describe 'Storage check (mocked)' {
             }
         }
         Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
         $r.Detail | Should -Match 'life left is unknown'
@@ -633,6 +644,150 @@ Describe 'Scoring, verdict, and output format' {
     }
 }
 
+Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {
+    It 'parses a healthy log page' {
+        $bytes = New-Object byte[] 512
+        $bytes[0] = 0
+        [System.BitConverter]::GetBytes([uint16]312).CopyTo($bytes, 1)
+        $bytes[3] = 100
+        $bytes[4] = 10
+        $bytes[5] = 3
+        [System.BitConverter]::GetBytes([uint64]1953125).CopyTo($bytes, 48)
+        [System.BitConverter]::GetBytes([uint64]2450).CopyTo($bytes, 112)
+        [System.BitConverter]::GetBytes([uint64]7).CopyTo($bytes, 128)
+        [System.BitConverter]::GetBytes([uint64]0).CopyTo($bytes, 176)
+        $info = ConvertFrom-PcNvmeHealthLog -Bytes $bytes
+        $info.CriticalWarning | Should -Be 0
+        $info.TemperatureC | Should -Be 39
+        $info.AvailableSpare | Should -Be 100
+        $info.SpareThreshold | Should -Be 10
+        $info.PercentageUsed | Should -Be 3
+        $info.TotalWrittenTB | Should -Be 1
+        $info.PowerOnHours | Should -Be 2450
+        $info.UnsafeShutdowns | Should -Be 7
+        $info.MediaErrors | Should -Be 0
+    }
+
+    It 'storage falls back to NVMe percentage used when counter Wear is null' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'NVMe SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = $null; Temperature = $null; ReadErrorsUncorrected = $null; WriteErrorsUncorrected = $null; ReadErrorsCorrected = $null; WriteErrorsCorrected = $null }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcNvmeHealth {
+            return [PSCustomObject]@{ CriticalWarning = 0; TemperatureC = 41; AvailableSpare = 92; SpareThreshold = 10; PercentageUsed = 8; TotalWrittenTB = 4.2; PowerOnHours = 900; UnsafeShutdowns = 2; MediaErrors = 0 }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
+        $r = Get-PcHealthStorage
+        $r.Status | Should -Be 'Ok'
+        $r.Detail | Should -Match 'NVMe percentage used: 8%'
+        $r.Detail | Should -Match 'life left: about 92%'
+    }
+
+    It 'NVMe critical warning fails, low spare and media errors warn' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'NVMe SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = 5; Temperature = 40; ReadErrorsUncorrected = 0; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 0; WriteErrorsCorrected = 0 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        Mock Get-PcNvmeHealth { return $null }
+        Mock Get-PcNvmeHealth {
+            return [PSCustomObject]@{ CriticalWarning = 1; TemperatureC = 40; AvailableSpare = 90; SpareThreshold = 10; PercentageUsed = 5; TotalWrittenTB = 1.0; PowerOnHours = 100; UnsafeShutdowns = 0; MediaErrors = 0 }
+        }
+        (Get-PcHealthStorage).Status | Should -Be 'Fail'
+        Mock Get-PcNvmeHealth {
+            return [PSCustomObject]@{ CriticalWarning = 0; TemperatureC = 40; AvailableSpare = 15; SpareThreshold = 20; PercentageUsed = 5; TotalWrittenTB = 1.0; PowerOnHours = 100; UnsafeShutdowns = 0; MediaErrors = 0 }
+        }
+        (Get-PcHealthStorage).Status | Should -Be 'Warn'
+        Mock Get-PcNvmeHealth {
+            return [PSCustomObject]@{ CriticalWarning = 0; TemperatureC = 40; AvailableSpare = 90; SpareThreshold = 10; PercentageUsed = 5; TotalWrittenTB = 1.0; PowerOnHours = 100; UnsafeShutdowns = 0; MediaErrors = 4 }
+        }
+        (Get-PcHealthStorage).Status | Should -Be 'Warn'
+    }
+}
+
+Describe 'Disk errors, top writers, restart, GPU temp (mocked)' {
+    It 'disk errors warn at 1 and fail at 10 in 7 days' {
+        $script:MockDiskEvents = 1
+        Mock Get-WinEvent {
+            param($FilterHashtable, $MaxEvents)
+            $provider = [string]$FilterHashtable.ProviderName
+            if ($provider -eq 'stornvme') {
+                $items = @()
+                foreach ($n in 1..$script:MockDiskEvents) { $items += [PSCustomObject]@{ Id = 7; ProviderName = $provider } }
+                return $items
+            }
+            throw 'No events were found that match the specified selection criteria.'
+        }
+        (Get-PcHealthDiskErrors).Status | Should -Be 'Warn'
+        $script:MockDiskEvents = 10
+        (Get-PcHealthDiskErrors).Status | Should -Be 'Fail'
+        $script:MockDiskEvents = 0
+        (Get-PcHealthDiskErrors).Status | Should -Be 'Ok'
+    }
+
+    It 'top writers lists the largest WriteTransferCount first, info only' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            return @(
+                [PSCustomObject]@{ Name = 'small.exe'; WriteTransferCount = 1000 }
+                [PSCustomObject]@{ Name = 'big.exe'; WriteTransferCount = 9000000000 }
+                [PSCustomObject]@{ Name = 'mid.exe'; WriteTransferCount = 500000000 }
+            )
+        }
+        $script:PcStorageLifeLeft = 95
+        $r = Get-PcHealthTopWriters
+        $r.Status | Should -Be 'Ok'
+        $r.Penalty | Should -Be 0
+        $r.Detail | Should -Match '1\. big\.exe'
+    }
+
+    It 'top writers tip appears when life left is under 80 percent' {
+        Mock Get-PcTopWriters { param($Count) return @([PSCustomObject]@{ Name = 'big.exe'; Bytes = [double]1000000000 }) }
+        $script:PcStorageLifeLeft = 50
+        $r = Get-PcHealthTopWriters
+        $r.Advice | Should -Match 'wear it faster'
+    }
+
+    It 'last restart warns at 14 days or more' {
+        $script:MockBootDays = 3
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            return @([PSCustomObject]@{ LastBootUpTime = (Get-Date).AddDays(-$script:MockBootDays) })
+        }
+        (Get-PcHealthLastRestart).Status | Should -Be 'Ok'
+        $script:MockBootDays = 20
+        (Get-PcHealthLastRestart).Status | Should -Be 'Warn'
+    }
+
+    It 'GPU temp warns at 80 and fails at 90, skipped without nvidia-smi' {
+        Mock Get-PcNvidiaSmiInfo { return $null }
+        (Get-PcHealthGpuTemp).Status | Should -Be 'Skipped'
+        Mock Get-PcNvidiaSmiInfo { return [PSCustomObject]@{ TemperatureC = 82; MemoryUsedMB = 4000; MemoryTotalMB = 8192 } }
+        (Get-PcHealthGpuTemp).Status | Should -Be 'Warn'
+        Mock Get-PcNvidiaSmiInfo { return [PSCustomObject]@{ TemperatureC = 95; MemoryUsedMB = 4000; MemoryTotalMB = 8192 } }
+        (Get-PcHealthGpuTemp).Status | Should -Be 'Fail'
+        Mock Get-PcNvidiaSmiInfo { return [PSCustomObject]@{ TemperatureC = 65; MemoryUsedMB = 4000; MemoryTotalMB = 8192 } }
+        $ok = Get-PcHealthGpuTemp
+        $ok.Status | Should -Be 'Ok'
+        $ok.Detail | Should -Match 'Video memory used'
+    }
+}
+
 Describe 'Built artifacts' {
     It 'dist file exists and is pure ASCII' {
         (Test-Path -LiteralPath $script:DistPath) | Should -BeTrue
@@ -653,7 +808,8 @@ Describe 'Built artifacts' {
         $files = @(
             'build.ps1', 'install.ps1', 'run.ps1', 'dist\pchealth.ps1',
             'src\00-Param.ps1', 'src\Helpers.ps1', 'src\Output.ps1', 'src\Main.ps1',
-            'src\Checks\Disk.ps1', 'src\Checks\Memory.ps1', 'src\Checks\Processor.ps1',
+            'src\Checks\Disk.ps1', 'src\Checks\Nvme.ps1', 'src\Checks\MoreChecks.ps1',
+            'src\Checks\Memory.ps1', 'src\Checks\Processor.ps1',
             'src\Checks\Graphics.ps1', 'src\Checks\Battery.ps1', 'src\Checks\Devices.ps1',
             'src\Checks\Crashes.ps1', 'src\Checks\NetworkSecurity.ps1',
             'src\Checks\Windows.ps1', 'src\Checks\Startup.ps1'

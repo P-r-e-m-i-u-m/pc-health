@@ -68,6 +68,10 @@ function Invoke-PcHealthMain {
     $more += Invoke-PcSafeCheck -Category 'Security' -Check { Get-PcHealthSecurity }
     $more += Invoke-PcSafeCheck -Category 'Windows' -Check { Get-PcHealthWindows }
     $more += Invoke-PcSafeCheck -Category 'Startup' -Check { Get-PcHealthStartup -Deep:$Deep }
+    $more += Invoke-PcSafeCheck -Category 'Disk errors' -Check { Get-PcHealthDiskErrors }
+    $more += Invoke-PcSafeCheck -Category 'Top writers' -Check { Get-PcHealthTopWriters }
+    $more += Invoke-PcSafeCheck -Category 'Last restart' -Check { Get-PcHealthLastRestart }
+    $more += Invoke-PcSafeCheck -Category 'GPU temp' -Check { Get-PcHealthGpuTemp }
     $results = @($results + $more)
 
     $score = Get-PcScore $results

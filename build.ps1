@@ -22,6 +22,8 @@ $ordered = @(
     'src\00-Param.ps1',
     'src\Helpers.ps1',
     'src\Checks\Disk.ps1',
+    'src\Checks\Nvme.ps1',
+    'src\Checks\MoreChecks.ps1',
     'src\Checks\Memory.ps1',
     'src\Checks\Processor.ps1',
     'src\Checks\Graphics.ps1',

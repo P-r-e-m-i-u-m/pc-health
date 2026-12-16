@@ -494,6 +494,57 @@ function Get-PcHealthStorage {
     else {
         $details += 'Drive temperature is unknown.'
     }
+
+    # NVMe SMART log fallback (experimental). Used when the reliability
+    # counter leaves Wear blank, and for temperature/error cross-check.
+    $nvme = $null
+    try { $nvme = Get-PcNvmeHealth } catch { $nvme = $null }
+    $nvmeWearUsed = $null
+    $nvmeStatus = $null
+    $nvmeAdvice = $null
+    if ($null -ne $nvme) {
+        $script:PcStorageLifeLeft = $null
+        if ($null -eq $wearMax) {
+            $nvmeWearUsed = [double]$nvme.PercentageUsed
+            $lifeLeft = 100 - $nvmeWearUsed
+            if ($lifeLeft -lt 0) { $lifeLeft = 0 }
+            $wearMax = $nvmeWearUsed
+            $details += ('NVMe percentage used: {0:N0}%. Drive life left: about {1:N0}%.' -f $nvmeWearUsed, $lifeLeft)
+        }
+        else {
+            $details += ('NVMe percentage used: {0:N0}%.' -f [double]$nvme.PercentageUsed)
+            $nvmeWearUsed = [double]$nvme.PercentageUsed
+        }
+        $details += ('NVMe available spare: {0}% (threshold {1}%).' -f $nvme.AvailableSpare, $nvme.SpareThreshold)
+        $details += ('NVMe media and data integrity errors: {0}.' -f $nvme.MediaErrors)
+        $details += ('NVMe unsafe shutdowns: {0}.' -f $nvme.UnsafeShutdowns)
+        $details += ('NVMe power-on hours: {0}.' -f $nvme.PowerOnHours)
+        $details += ('NVMe total data written: about {0:N1} TB.' -f [double]$nvme.TotalWrittenTB)
+        if ($null -ne $nvme.TemperatureC) {
+            $details += ('NVMe temperature: {0:N0} C.' -f [double]$nvme.TemperatureC)
+            if ($null -eq $tempMax) {
+                $tempMax = [double]$nvme.TemperatureC
+                $details += ('Drive temperature: {0:N0} C.' -f [double]$tempMax)
+            }
+        }
+        if ([int]$nvme.CriticalWarning -ne 0) {
+            $nvmeStatus = 'Fail'
+            $nvmeAdvice = 'Back up your files today.'
+        }
+        elseif (([int]$nvme.AvailableSpare -le [int]$nvme.SpareThreshold) -or ([int]$nvme.AvailableSpare -lt 20)) {
+            $nvmeStatus = 'Warn'
+            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
+        }
+        elseif ([long]$nvme.MediaErrors -gt 0) {
+            $nvmeStatus = 'Warn'
+            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
+        }
+    }
+    $script:PcStorageLifeLeft = $lifeLeft
+
+    if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
+        $details += 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
+    }
     if ($counterSeen) {
         $details += ('Uncorrected read errors: {0}.' -f $readUncorrected)
         $details += ('Uncorrected write errors: {0}.' -f $writeUncorrected)
@@ -536,6 +587,11 @@ function Get-PcHealthStorage {
         $summary = 'Warning signs from your drive. It may be failing.'
         $advice = 'Back up your files today.'
     }
+    elseif ($nvmeStatus -eq 'Fail') {
+        $status = 'Fail'
+        $summary = 'NVMe drive reports a critical warning.'
+        $advice = $nvmeAdvice
+    }
     elseif (($null -ne $wearMax) -and ($wearMax -ge 90)) {
         $status = 'Fail'
         $summary = 'Drive is almost worn out.'
@@ -550,6 +606,11 @@ function Get-PcHealthStorage {
         $status = 'Fail'
         $summary = 'A drive is almost full.'
         $advice = $freeAdvice
+    }
+    elseif ($nvmeStatus -eq 'Warn') {
+        $status = 'Warn'
+        $summary = 'NVMe drive needs attention.'
+        $advice = $nvmeAdvice
     }
     elseif ($physicalWarning) {
         $status = 'Warn'
@@ -597,6 +658,275 @@ function Get-PcHealthStorage {
     }
 
     return (New-PcResult -Category 'Storage' -Status $status -Summary $summary -Detail $details -Advice $advice)
+}
+
+# NVMe SMART/Health log (page 02h) via IOCTL_STORAGE_QUERY_PROPERTY.
+# Experimental: few drives tested, and CI VMs have no NVMe drives.
+# Struct per Microsoft Learn: STORAGE_PROTOCOL_DATA_DESCRIPTOR holds
+# STORAGE_PROTOCOL_SPECIFIC_DATA (ProtocolTypeNvme=3, DataType LogPage=2,
+# RequestValue = log page id). PropertyId 50 is
+# StorageDeviceProtocolSpecificProperty, QueryType 0 is standard.
+
+$script:PcNvmeCSharp = @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class PcNvmeNative
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    static extern IntPtr CreateFile(string lpFileName, uint dwAccess, uint shareMode, IntPtr secAttrs, uint creationDisposition, uint flagsAndAttrs, IntPtr hTemplate);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    static extern bool DeviceIoControl(IntPtr hDevice, uint ioControlCode, byte[] inBuffer, uint inBufferSize, byte[] outBuffer, uint outBufferSize, out uint bytesReturned, IntPtr overlapped);
+
+    public static byte[] QueryNvmeHealthLog(int physicalDriveIndex)
+    {
+        IntPtr handle = CreateFile(@"\\.\PhysicalDrive" + physicalDriveIndex, 0x80000000 /*GENERIC_READ*/, 3 /*FILE_SHARE_READ|WRITE*/, IntPtr.Zero, 3 /*OPEN_EXISTING*/, 0, IntPtr.Zero);
+        if (handle == IntPtr.Zero || handle.ToInt64() == -1)
+        {
+            throw new IOException("Cannot open drive " + physicalDriveIndex + " (error " + Marshal.GetLastWin32Error() + ")");
+        }
+        try
+        {
+            // Input: STORAGE_PROPERTY_QUERY (8 bytes) + STORAGE_PROTOCOL_SPECIFIC_DATA (40 bytes).
+            byte[] inBuf = new byte[48];
+            BitConverter.GetBytes(50).CopyTo(inBuf, 0);   // PropertyId = StorageDeviceProtocolSpecificProperty
+            BitConverter.GetBytes(0).CopyTo(inBuf, 4);    // QueryType = PropertyStandardQuery
+            BitConverter.GetBytes(3).CopyTo(inBuf, 8);    // ProtocolType = ProtocolTypeNvme
+            BitConverter.GetBytes(2).CopyTo(inBuf, 12);   // DataType = NVMeDataTypeLogPage
+            BitConverter.GetBytes(2).CopyTo(inBuf, 16);   // RequestValue = log page 02h (SMART/Health)
+            BitConverter.GetBytes(0).CopyTo(inBuf, 20);   // RequestSubValue
+            BitConverter.GetBytes(48).CopyTo(inBuf, 24);  // ProtocolDataOffset (from start of specific data)
+            BitConverter.GetBytes(512).CopyTo(inBuf, 28); // ProtocolDataLength
+
+            // Output: descriptor header (8) + specific data (40) + 512 bytes of log page.
+            byte[] outBuf = new byte[48 + 512];
+            uint bytesReturned;
+            bool ok = DeviceIoControl(handle, 0x2D1400 /*IOCTL_STORAGE_QUERY_PROPERTY*/, inBuf, (uint)inBuf.Length, outBuf, (uint)outBuf.Length, out bytesReturned, IntPtr.Zero);
+            if (!ok)
+            {
+                throw new IOException("IOCTL_STORAGE_QUERY_PROPERTY failed (error " + Marshal.GetLastWin32Error() + ")");
+            }
+            if (bytesReturned < 48 + 512)
+            {
+                throw new IOException("Short NVMe response: " + bytesReturned + " bytes");
+            }
+            byte[] logPage = new byte[512];
+            Array.Copy(outBuf, 48, logPage, 0, 512);
+            return logPage;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
+}
+'@
+
+function Invoke-PcNvmeHealthLogRaw {
+    param([Parameter(Mandatory = $true)][int]$PhysicalDriveIndex)
+    if (-not ([System.Management.Automation.PSTypeName]'PcNvmeNative').Type) {
+        Add-Type -TypeDefinition $script:PcNvmeCSharp -ErrorAction Stop
+    }
+    return [PcNvmeNative]::QueryNvmeHealthLog($PhysicalDriveIndex)
+}
+
+function ConvertFrom-PcNvmeHealthLog {
+    # NVMe SMART/Health log page 02h offsets (512 bytes). Fields used:
+    #   0   Critical Warning (byte)
+    #   1   Composite Temperature (UInt16, Kelvin)
+    #   3   Available Spare (byte, percent)
+    #   4   Available Spare Threshold (byte, percent)
+    #   5   Percentage Used (byte, percent, may exceed 100)
+    #   32  Data Units Read (128-bit, in 512000-byte units)
+    #   48  Data Units Written (128-bit, in 512000-byte units)
+    #   112 Power On Hours (UInt64)
+    #   128 Unsafe Shutdowns (UInt64)
+    #   176 Media and Data Integrity Errors (UInt64)
+    param([Parameter(Mandatory = $true)][byte[]]$Bytes)
+    if ($Bytes.Length -lt 512) { throw 'NVMe health log is too short.' }
+    $tempK = [int][System.BitConverter]::ToUInt16($Bytes, 1)
+    $tempC = $null
+    if ($tempK -gt 0) { $tempC = [math]::Round($tempK - 273.15, 0) }
+    $readUnits = ConvertFrom-PcNvme128 -Bytes $Bytes -Offset 32
+    $writeUnits = ConvertFrom-PcNvme128 -Bytes $Bytes -Offset 48
+    return [PSCustomObject]@{
+        CriticalWarning    = [int]$Bytes[0]
+        TemperatureC       = $tempC
+        AvailableSpare     = [int]$Bytes[3]
+        SpareThreshold     = [int]$Bytes[4]
+        PercentageUsed     = [int]$Bytes[5]
+        DataUnitsRead      = $readUnits
+        DataUnitsWritten   = $writeUnits
+        TotalWrittenTB     = [math]::Round(($writeUnits * 512000) / 1000000000000, 1)
+        PowerOnHours       = [long][System.BitConverter]::ToUInt64($Bytes, 112)
+        UnsafeShutdowns    = [long][System.BitConverter]::ToUInt64($Bytes, 128)
+        MediaErrors        = [long][System.BitConverter]::ToUInt64($Bytes, 176)
+    }
+}
+
+function ConvertFrom-PcNvme128 {
+    param(
+        [Parameter(Mandatory = $true)][byte[]]$Bytes,
+        [Parameter(Mandatory = $true)][int]$Offset
+    )
+    $low = [System.BitConverter]::ToUInt64($Bytes, $Offset)
+    $high = [System.BitConverter]::ToUInt64($Bytes, $Offset + 8)
+    if ($high -eq 0) { return [double]$low }
+    return [double]$low + ([double]$high * 18446744073709551616.0)
+}
+
+function Get-PcNvmeHealth {
+    # Tries physical drives 0..7. Returns the first good healthy NVMe
+    # drive found; if none work, $null (caller shows Skipped).
+    foreach ($index in 0..7) {
+        try {
+            $raw = Invoke-PcNvmeHealthLogRaw -PhysicalDriveIndex $index
+            if (($null -ne $raw) -and ($raw.Length -ge 512)) {
+                return (ConvertFrom-PcNvmeHealthLog -Bytes ([byte[]]$raw))
+            }
+        }
+        catch {
+            # Not an NVMe drive, no permission, or no such drive. Try next.
+        }
+    }
+    return $null
+}
+
+# Extra checks: disk errors in the System log, top writers since boot,
+# last restart, and NVIDIA GPU temperature/VRAM via nvidia-smi.
+
+function Get-PcDiskEventCount7Days {
+    $start = (Get-Date).AddDays(-7)
+    $all = @()
+    foreach ($provider in @('disk', 'Ntfs', 'stornvme', 'storahci')) {
+        try {
+            $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = $provider; StartTime = $start; Level = 1, 2, 3 } -MaxEvents 100 -ErrorAction Stop)
+            $all += $events
+        }
+        catch {
+            $msg = ''
+            try { $msg = $_.Exception.Message } catch { $msg = '' }
+            if ($msg -match 'No events|no matching events|No entries') { continue }
+            # A provider that is not installed errors the same way.
+            # Treat any single provider failure as zero events so the
+            # other providers still count.
+            continue
+        }
+    }
+    return $all.Count
+}
+
+function Get-PcTopWriters {
+    param([int]$Count = 5)
+    $procs = @(Get-PcCim -ClassName 'Win32_Process' -Property @('Name', 'WriteTransferCount'))
+    $top = @($procs | Where-Object { $null -ne $_.WriteTransferCount } | Sort-Object -Property WriteTransferCount -Descending | Select-Object -First $Count)
+    $results = @()
+    foreach ($p in $top) {
+        $results += [PSCustomObject]@{ Name = (ConvertTo-PcSafeText ([string]$p.Name)); Bytes = [double]$p.WriteTransferCount }
+    }
+    return $results
+}
+
+function Get-PcLastRestartDays {
+    $osList = @(Get-PcCim -ClassName 'Win32_OperatingSystem')
+    $os = $osList | Select-Object -First 1
+    if ($null -eq $os) { return $null }
+    $lastBoot = $null
+    try { $lastBoot = [datetime]$os.LastBootUpTime } catch { $lastBoot = $null }
+    if ($null -eq $lastBoot) { return $null }
+    return ([datetime]::Now - $lastBoot).TotalDays
+}
+
+function Get-PcHealthDiskErrors {
+    $count = Get-PcDiskEventCount7Days
+    $details = @(('Disk errors in the last 7 days: {0}.' -f $count))
+    if ($count -ge 10) {
+        return (New-PcResult -Category 'Disk errors' -Status 'Fail' -Summary 'Lots of disk errors this week.' -Detail $details -Advice 'Back up important files today and run a disk check.')
+    }
+    if ($count -ge 1) {
+        return (New-PcResult -Category 'Disk errors' -Status 'Warn' -Summary 'Disk errors were logged this week.' -Detail $details -Advice 'Copy important files somewhere safe, just in case.')
+    }
+    return (New-PcResult -Category 'Disk errors' -Status 'Ok' -Summary 'No disk errors this week.' -Detail $details)
+}
+
+function Get-PcHealthTopWriters {
+    $writers = @(Get-PcTopWriters -Count 5)
+    if ($writers.Count -eq 0) {
+        return (New-PcResult -Category 'Top writers' -Status 'Skipped' -Summary 'Skipped - no process data was found.')
+    }
+    $details = @()
+    $rank = 0
+    foreach ($w in $writers) {
+        $rank++
+        $details += ('{0}. {1} wrote about {2} since startup.' -f $rank, $w.Name, (Format-PcBytes $w.Bytes))
+    }
+    $advice = $null
+    $lifeLeft = $script:PcStorageLifeLeft
+    if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
+        $advice = 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
+    }
+    return (New-PcResult -Category 'Top writers' -Status 'Ok' -Summary 'Top writers since startup are listed in Details.' -Detail $details -Advice $advice -Penalty 0)
+}
+
+function Get-PcHealthLastRestart {
+    $days = Get-PcLastRestartDays
+    if ($null -eq $days) {
+        return (New-PcResult -Category 'Last restart' -Status 'Skipped' -Summary 'Skipped - last restart time is unknown.')
+    }
+    $details = @(('Last restart was about {0:N0} days ago.' -f [double]$days))
+    if ([double]$days -ge 14) {
+        return (New-PcResult -Category 'Last restart' -Status 'Warn' -Summary 'This PC has not restarted in a while.' -Detail $details -Advice 'Restart the PC when you can. Save your work first.')
+    }
+    return (New-PcResult -Category 'Last restart' -Status 'Ok' -Summary 'Restarted recently.' -Detail $details)
+}
+
+function Get-PcHealthGpuTemp {
+    $info = Get-PcNvidiaSmiInfo
+    if ($null -eq $info) {
+        return (New-PcResult -Category 'GPU temp' -Status 'Skipped' -Summary 'Skipped - nvidia-smi was not found.')
+    }
+    $details = @()
+    if ($null -ne $info.TemperatureC) {
+        $details += ('GPU temperature: {0:N0} C.' -f [double]$info.TemperatureC)
+    }
+    else {
+        $details += 'GPU temperature is unknown.'
+    }
+    if (($null -ne $info.MemoryUsedMB) -and ($null -ne $info.MemoryTotalMB) -and ([double]$info.MemoryTotalMB -gt 0)) {
+        $details += ('Video memory used: {0:N0} MB of {1:N0} MB.' -f [double]$info.MemoryUsedMB, [double]$info.MemoryTotalMB)
+    }
+    elseif ($null -ne $info.MemoryUsedMB) {
+        $details += ('Video memory used: {0:N0} MB.' -f [double]$info.MemoryUsedMB)
+    }
+    if (($null -ne $info.TemperatureC) -and ([double]$info.TemperatureC -ge 90)) {
+        return (New-PcResult -Category 'GPU temp' -Status 'Fail' -Summary 'Graphics card is very hot.' -Detail $details -Advice 'Close heavy programs and check that the vents are not blocked.')
+    }
+    if (($null -ne $info.TemperatureC) -and ([double]$info.TemperatureC -ge 80)) {
+        return (New-PcResult -Category 'GPU temp' -Status 'Warn' -Summary 'Graphics card is hot.' -Detail $details -Advice 'Close heavy programs and check that the vents are not blocked.')
+    }
+    return (New-PcResult -Category 'GPU temp' -Status 'Ok' -Summary 'GPU temperature looks fine.' -Detail $details)
+}
+
+function Get-PcNvidiaSmiInfo {
+    $cmd = Get-Command nvidia-smi -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $cmd) { return $null }
+    $output = & $cmd.Source --query-gpu=temperature.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+    if ($null -eq $output) { return $null }
+    $parts = ([string]$output) -split ','
+    if ($parts.Count -lt 3) { return $null }
+    $temp = $null
+    $used = $null
+    $total = $null
+    try { $temp = [double]$parts[0].Trim() } catch { $temp = $null }
+    try { $used = [double]$parts[1].Trim() } catch { $used = $null }
+    try { $total = [double]$parts[2].Trim() } catch { $total = $null }
+    if (($null -eq $temp) -and ($null -eq $used)) { return $null }
+    return [PSCustomObject]@{ TemperatureC = $temp; MemoryUsedMB = $used; MemoryTotalMB = $total }
 }
 
 # Memory (RAM) and page file check.
@@ -1401,6 +1731,10 @@ function Invoke-PcHealthMain {
     $more += Invoke-PcSafeCheck -Category 'Security' -Check { Get-PcHealthSecurity }
     $more += Invoke-PcSafeCheck -Category 'Windows' -Check { Get-PcHealthWindows }
     $more += Invoke-PcSafeCheck -Category 'Startup' -Check { Get-PcHealthStartup -Deep:$Deep }
+    $more += Invoke-PcSafeCheck -Category 'Disk errors' -Check { Get-PcHealthDiskErrors }
+    $more += Invoke-PcSafeCheck -Category 'Top writers' -Check { Get-PcHealthTopWriters }
+    $more += Invoke-PcSafeCheck -Category 'Last restart' -Check { Get-PcHealthLastRestart }
+    $more += Invoke-PcSafeCheck -Category 'GPU temp' -Check { Get-PcHealthGpuTemp }
     $results = @($results + $more)
 
     $score = Get-PcScore $results

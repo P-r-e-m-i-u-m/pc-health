@@ -151,6 +151,57 @@ function Get-PcHealthStorage {
     else {
         $details += 'Drive temperature is unknown.'
     }
+
+    # NVMe SMART log fallback (experimental). Used when the reliability
+    # counter leaves Wear blank, and for temperature/error cross-check.
+    $nvme = $null
+    try { $nvme = Get-PcNvmeHealth } catch { $nvme = $null }
+    $nvmeWearUsed = $null
+    $nvmeStatus = $null
+    $nvmeAdvice = $null
+    if ($null -ne $nvme) {
+        $script:PcStorageLifeLeft = $null
+        if ($null -eq $wearMax) {
+            $nvmeWearUsed = [double]$nvme.PercentageUsed
+            $lifeLeft = 100 - $nvmeWearUsed
+            if ($lifeLeft -lt 0) { $lifeLeft = 0 }
+            $wearMax = $nvmeWearUsed
+            $details += ('NVMe percentage used: {0:N0}%. Drive life left: about {1:N0}%.' -f $nvmeWearUsed, $lifeLeft)
+        }
+        else {
+            $details += ('NVMe percentage used: {0:N0}%.' -f [double]$nvme.PercentageUsed)
+            $nvmeWearUsed = [double]$nvme.PercentageUsed
+        }
+        $details += ('NVMe available spare: {0}% (threshold {1}%).' -f $nvme.AvailableSpare, $nvme.SpareThreshold)
+        $details += ('NVMe media and data integrity errors: {0}.' -f $nvme.MediaErrors)
+        $details += ('NVMe unsafe shutdowns: {0}.' -f $nvme.UnsafeShutdowns)
+        $details += ('NVMe power-on hours: {0}.' -f $nvme.PowerOnHours)
+        $details += ('NVMe total data written: about {0:N1} TB.' -f [double]$nvme.TotalWrittenTB)
+        if ($null -ne $nvme.TemperatureC) {
+            $details += ('NVMe temperature: {0:N0} C.' -f [double]$nvme.TemperatureC)
+            if ($null -eq $tempMax) {
+                $tempMax = [double]$nvme.TemperatureC
+                $details += ('Drive temperature: {0:N0} C.' -f [double]$tempMax)
+            }
+        }
+        if ([int]$nvme.CriticalWarning -ne 0) {
+            $nvmeStatus = 'Fail'
+            $nvmeAdvice = 'Back up your files today.'
+        }
+        elseif (([int]$nvme.AvailableSpare -le [int]$nvme.SpareThreshold) -or ([int]$nvme.AvailableSpare -lt 20)) {
+            $nvmeStatus = 'Warn'
+            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
+        }
+        elseif ([long]$nvme.MediaErrors -gt 0) {
+            $nvmeStatus = 'Warn'
+            $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
+        }
+    }
+    $script:PcStorageLifeLeft = $lifeLeft
+
+    if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
+        $details += 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
+    }
     if ($counterSeen) {
         $details += ('Uncorrected read errors: {0}.' -f $readUncorrected)
         $details += ('Uncorrected write errors: {0}.' -f $writeUncorrected)
@@ -193,6 +244,11 @@ function Get-PcHealthStorage {
         $summary = 'Warning signs from your drive. It may be failing.'
         $advice = 'Back up your files today.'
     }
+    elseif ($nvmeStatus -eq 'Fail') {
+        $status = 'Fail'
+        $summary = 'NVMe drive reports a critical warning.'
+        $advice = $nvmeAdvice
+    }
     elseif (($null -ne $wearMax) -and ($wearMax -ge 90)) {
         $status = 'Fail'
         $summary = 'Drive is almost worn out.'
@@ -207,6 +263,11 @@ function Get-PcHealthStorage {
         $status = 'Fail'
         $summary = 'A drive is almost full.'
         $advice = $freeAdvice
+    }
+    elseif ($nvmeStatus -eq 'Warn') {
+        $status = 'Warn'
+        $summary = 'NVMe drive needs attention.'
+        $advice = $nvmeAdvice
     }
     elseif ($physicalWarning) {
         $status = 'Warn'
