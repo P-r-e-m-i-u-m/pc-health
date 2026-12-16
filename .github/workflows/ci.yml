@@ -62,7 +62,13 @@ jobs:
           $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-smoke.json'
           & $exe -NoProfile -ExecutionPolicy Bypass -File .\dist\pchealth.ps1 -Json -NoAdmin -NoNetwork | Out-File -FilePath $jsonPath -Encoding ascii
           Write-Host ('pchealth JSON exit code was: ' + $LASTEXITCODE)
-          $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+          $rawJson = Get-Content -LiteralPath $jsonPath -Raw
+          Write-Host '---SMOKE JSON FILE START---'
+          Write-Host $rawJson
+          Write-Host '---SMOKE JSON FILE END---'
+          $parsed = $rawJson | ConvertFrom-Json
+          if ($parsed -is [array]) { $parsed = @($parsed)[0] }
+          Write-Host ('Parsed type: ' + $parsed.GetType().FullName + ' Tool: [' + [string]$parsed.Tool + ']')
           if ($null -eq $parsed -or $parsed.Tool -ne 'pc-health') { throw 'Smoke JSON is missing Tool=pc-health' }
           if ($parsed.Score -lt 0 -or $parsed.Score -gt 100) { throw 'Smoke JSON Score out of range' }
           if (@($parsed.Results).Count -lt 10) { throw 'Smoke JSON has too few check results' }
@@ -203,7 +209,13 @@ jobs:
           $jsonPath = Join-Path $env:RUNNER_TEMP 'pchealth-smoke.json'
           & $exe -NoProfile -ExecutionPolicy Bypass -File .\dist\pchealth.ps1 -Json -NoAdmin -NoNetwork | Out-File -FilePath $jsonPath -Encoding ascii
           Write-Host ('pchealth JSON exit code was: ' + $LASTEXITCODE)
-          $parsed = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
+          $rawJson = Get-Content -LiteralPath $jsonPath -Raw
+          Write-Host '---SMOKE JSON FILE START---'
+          Write-Host $rawJson
+          Write-Host '---SMOKE JSON FILE END---'
+          $parsed = $rawJson | ConvertFrom-Json
+          if ($parsed -is [array]) { $parsed = @($parsed)[0] }
+          Write-Host ('Parsed type: ' + $parsed.GetType().FullName + ' Tool: [' + [string]$parsed.Tool + ']')
           if ($null -eq $parsed -or $parsed.Tool -ne 'pc-health') { throw 'Smoke JSON is missing Tool=pc-health' }
           if ($parsed.Score -lt 0 -or $parsed.Score -gt 100) { throw 'Smoke JSON Score out of range' }
           if (@($parsed.Results).Count -lt 10) { throw 'Smoke JSON has too few check results' }
