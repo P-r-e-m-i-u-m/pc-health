@@ -10,11 +10,14 @@ pchealth -Report     # also save the report to your Desktop
 pchealth -NoAdmin    # don't ask for admin rights (a few checks get skipped)
 pchealth -NoNetwork  # skip the internet check
 pchealth -Help       # show the short help
+pchealth -Share      # cleaned Details report to paste into an issue
 ```
 
 Two things worth knowing. `-Json` never pops up the admin prompt, because a script using JSON output usually can't deal with a popup in the middle. And the exit code means something: `0` healthy, `1` something needs attention, `2` a serious problem.
 
 pchealth never changes anything unless you run -Fix and say yes. Plain runs and -Json stay read-only.
+
+`-Share` prints the Details report with your Windows username, computer name, serial numbers, SID, and file paths replaced by X. Read it before you paste it anywhere.
 
 ## Cleanup (-Fix and -Undo)
 

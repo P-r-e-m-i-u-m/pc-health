@@ -675,7 +675,7 @@ Describe 'Scoring, verdict, and output format' {
 
     It '-Version prints the version' {
         $out = @(Invoke-PcHealthMain -Version)
-        (($out -join ' ') -match 'pc-health 1\.1\.2') | Should -BeTrue
+        (($out -join ' ') -match 'pc-health 1\.1\.3') | Should -BeTrue
     }
 }
 
@@ -998,6 +998,28 @@ Describe 'Temperature sanity (mocked)' {
         $r = Get-PcHealthProcessor
         $r.Status | Should -Be 'Ok'
         $r.Detail | Should -Match 'temperature is unknown'
+    }
+}
+
+Describe 'Share sanitizer (fake generic data)' {
+    It 'replaces username, computer name, serial, SID, and paths with X' {
+        $secrets = @('FakeUserX', 'FAKEPC', 'ABC123SERIAL', 'S-1-5-21-111-222-333-1001')
+        $text = 'Disk: FakeModel for FakeUserX on FAKEPC serial ABC123SERIAL path C:\Users\FakeUserX\file.txt SID S-1-5-21-111-222-333-1001 done.'
+        $clean = ConvertTo-PcShareText -Text $text -Secrets $secrets
+        ($clean -match 'FakeUserX') | Should -BeFalse
+        ($clean -match 'FAKEPC') | Should -BeFalse
+        ($clean -match 'ABC123SERIAL') | Should -BeFalse
+        ($clean -match 'S-1-5-21') | Should -BeFalse
+        ($clean -match 'C:\\Users') | Should -BeFalse
+        ($clean -match 'X') | Should -BeTrue
+    }
+
+    It '-Share prints the check-it note' {
+        $script:PcShareResults = @((New-PcResult -Category 'Storage' -Status 'Ok' -Summary 'Fine.' -Detail @('Example detail.')))
+        Mock Get-PcShareSecrets { return @() }
+        $out = (Invoke-PcHealthShare) -join "`n"
+        $out | Should -Match 'Check it before you paste\.'
+        $out | Should -Match 'Example detail'
     }
 }
 

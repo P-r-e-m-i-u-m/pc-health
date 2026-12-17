@@ -4,6 +4,10 @@
 
 Nothing yet.
 
+## 1.1.3 - 2026-12-17
+
+- Added `pchealth -Share` (cleaned Details report for issues), friendlier issue templates, and labels. Readme now says plainly this is an early version tested on one laptop.
+
 ## 1.1.2 - 2026-12-17
 
 - NVMe health log now always prints one line in `-Details` (values or a skip reason). Duplicate free-space and temperature lines removed. Top writers renamed to Disk activity with separate lines.

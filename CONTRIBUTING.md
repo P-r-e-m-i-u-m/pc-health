@@ -19,3 +19,5 @@ A few rules I try to stick to:
 - Checks are read-only. If a check needs to change something to work, it's the wrong check.
 
 Found a false alarm? Those are usually more useful than a crash report. Open an issue with the `-Details` output.
+
+Small fixes welcome, open an issue first for big changes. Run the tests above and make sure CI is green before you push.

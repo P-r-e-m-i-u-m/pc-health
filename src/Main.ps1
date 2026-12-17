@@ -11,7 +11,8 @@ function Invoke-PcHealthMain {
         [switch]$Help,
         [switch]$Fix,
         [switch]$Undo,
-        [switch]$Version
+        [switch]$Version,
+        [switch]$Share
     )
     if ($Version) {
         Write-Output ('pc-health ' + $script:PcHealthVersion)
@@ -90,6 +91,11 @@ function Invoke-PcHealthMain {
     $score = Get-PcScore $results
     $verdict = Get-PcVerdictText -Results $results -Score $score
 
+    if ($Share) {
+        $script:PcShareResults = $results
+        return (Invoke-PcHealthShare)
+    }
+
     $reportPath = ''
     if ($Report) {
         try {
@@ -154,7 +160,7 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version)
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version -Share:$Share)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
     if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {

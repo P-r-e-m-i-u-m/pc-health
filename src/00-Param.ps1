@@ -37,6 +37,9 @@
 .PARAMETER Version
     Prints the version and exits.
 
+.PARAMETER Share
+    Prints a cleaned Details report for pasting into an issue.
+
 .EXAMPLE
     pchealth
     Shows a short health summary.
@@ -46,7 +49,7 @@
     Shows the short summary plus more detail.
 
 .NOTES
-    Version 1.1.2. No data is sent anywhere.
+    Version 1.1.3. No data is sent anywhere.
 #>
 [CmdletBinding()]
 param(
@@ -59,8 +62,9 @@ param(
     [switch]$Help,
     [switch]$Fix,
     [switch]$Undo,
-    [switch]$Version
+    [switch]$Version,
+    [switch]$Share
 )
 
-$script:PcHealthVersion = '1.1.2'
+$script:PcHealthVersion = '1.1.3'
 $script:PcAdminDenied = $false

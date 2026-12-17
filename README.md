@@ -5,6 +5,8 @@
 
 `pchealth` checks your Windows PC and tells you, in plain words, whether anything needs attention.
 
+This is an early version. It works on my PC, and it will get things wrong on other PCs.
+
 I built this after a friend's SSD died. He runs a lot of AI tools and local models, so his disk was always busy, and nobody saw the failure coming. I wanted one command anyone could run to get a straight answer, without reading a wall of event logs.
 
 ## Install
@@ -56,5 +58,11 @@ The NVMe SMART log reading (spare, percentage used, media errors) is new and exp
 ## Contributing
 
 Bugs and false alarms are welcome as issues. If you can, paste what `pchealth -Details` printed (delete anything personal first). Code details are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Help me improve this
+
+I've only tested this on one Windows 11 laptop. It will get things wrong on other PCs. If it does, please [open an issue](https://github.com/P-r-e-m-i-u-m/pc-health/issues/new/choose). I read all of them.
+
+If it just worked on your PC, a one line report helps too. Type, rough age, and what result you got. That's enough for me to see which hardware it runs on.
 
 MIT. See [LICENSE](LICENSE).
