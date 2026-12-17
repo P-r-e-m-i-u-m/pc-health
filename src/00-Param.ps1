@@ -49,7 +49,7 @@
     Shows the short summary plus more detail.
 
 .NOTES
-    Version 1.1.3. No data is sent anywhere.
+    Version 1.1.3. It does not send your data anywhere (the internet check does one ping and one DNS lookup).
 #>
 [CmdletBinding()]
 param(
