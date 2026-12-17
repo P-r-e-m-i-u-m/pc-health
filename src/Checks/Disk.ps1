@@ -44,7 +44,6 @@ function Get-PcHealthStorage {
             $pct = [double]$d.FreeSpace * 100.0 / [double]$d.Size
             if ($pct -lt $lowestPct) { $lowestPct = $pct }
             $details += ('Drive {0} {1} free of {2} ({3:N0}% free).' -f ([string]$d.DeviceID), (Format-PcBytes ([double]$d.FreeSpace)), (Format-PcBytes ([double]$d.Size)), $pct)
-            $details += ('Drive {0} has {1} free.' -f ([string]$d.DeviceID), (Format-PcBytes ([double]$d.FreeSpace)))
         }
     }
     if ($null -ne $sysDrive) {
@@ -168,11 +167,17 @@ function Get-PcHealthStorage {
     catch {
         $counterSeen = $false
     }
-    # NVMe SMART log fallback (experimental). Runs before the
-    # life/temperature lines so "unknown" is only said when both
-    # sources really are blank.
+    # NVMe SMART log fallback (experimental). Always exactly one
+    # NVMe line in -Details: the values, or the skip reason with the
+    # exception type and message.
+    $script:PcNvmeLastError = ''
     $nvme = $null
-    try { $nvme = Get-PcNvmeHealth } catch { $nvme = $null }
+    try { $nvme = Get-PcNvmeHealth } catch {
+        $nvme = $null
+        $reason = ''
+        try { $reason = ($_.Exception.GetType().Name + ': ' + (ConvertTo-PcSafeText $_.Exception.Message)) } catch { $reason = 'query failed' }
+        $script:PcNvmeLastError = $reason
+    }
     $nvmeWearUsed = $null
     $nvmeStatus = $null
     $nvmeAdvice = $null
@@ -180,15 +185,7 @@ function Get-PcHealthStorage {
         $nvmeWearUsed = [double]$nvme.PercentageUsed
         if ($null -eq $wearMax) { $wearMax = $nvmeWearUsed }
         if ($null -eq $tempMax -and $null -ne $nvme.TemperatureC) { $tempMax = [double]$nvme.TemperatureC }
-        $details += ('NVMe percentage used: {0:N0}%.' -f $nvmeWearUsed)
-        $details += ('NVMe available spare: {0}% (threshold {1}%).' -f $nvme.AvailableSpare, $nvme.SpareThreshold)
-        $details += ('NVMe media and data integrity errors: {0}.' -f $nvme.MediaErrors)
-        $details += ('NVMe unsafe shutdowns: {0}.' -f $nvme.UnsafeShutdowns)
-        $details += ('NVMe power-on hours: {0}.' -f $nvme.PowerOnHours)
-        $details += ('NVMe total data written: about {0:N1} TB.' -f [double]$nvme.TotalWrittenTB)
-        if ($null -ne $nvme.TemperatureC) {
-            $details += ('NVMe temperature: {0:N0} C.' -f [double]$nvme.TemperatureC)
-        }
+        $details += ('NVMe health log: critical warning {0}, available spare {1}% (threshold {2}%), percentage used {3}%, media errors {4}, unsafe shutdowns {5}, data written about {6:N1} TB.' -f $nvme.CriticalWarning, $nvme.AvailableSpare, $nvme.SpareThreshold, $nvme.PercentageUsed, $nvme.MediaErrors, $nvme.UnsafeShutdowns, [double]$nvme.TotalWrittenTB)
         if ([int]$nvme.CriticalWarning -ne 0) {
             $nvmeStatus = 'Fail'
             $nvmeAdvice = 'Back up your files today.'
@@ -201,6 +198,11 @@ function Get-PcHealthStorage {
             $nvmeStatus = 'Warn'
             $nvmeAdvice = 'Copy important files somewhere safe, just in case.'
         }
+    }
+    else {
+        $reason = ([string]$script:PcNvmeLastError).Trim()
+        if ([string]::IsNullOrWhiteSpace($reason)) { $reason = 'No NVMe drive was found.' }
+        $details += ('NVMe health log: skipped ({0}).' -f $reason)
     }
 
     $lifeLeft = $null
@@ -238,9 +240,7 @@ function Get-PcHealthStorage {
     # and error bytes have no clear units. Temperature and errors come
     # only from MSFT_StorageReliabilityCounter (and the NVMe log above),
     # and are reported as unknown only when those values really are null.
-    if ($counterSeen -and $null -ne $tempMax) {
-        $details += ('Drive temperature from the reliability counter: {0:N0} C.' -f [double]$tempMax)
-    }
+    # The single temperature line above is the only one printed.
     if ($predictUnknown -and $script:PcAdminDenied) {
         $details += 'Failure prediction was skipped because administrator rights were not given.'
     }
@@ -323,12 +323,10 @@ function Get-PcHealthStorage {
         $advice = $freeAdvice
     }
     elseif ($predictUnknown -and -not $physicalSeen) {
-        $details += $freeLine
         $status = 'Ok'
         $summary = 'No drive warning was found. Some drive details are unknown.'
     }
     else {
-        $details += $freeLine
         if (($null -ne $lifeLeft) -or ($null -ne $tempMax)) {
             $okParts = @('Drive is healthy.')
             if ($null -ne $lifeLeft) { $okParts += ('{0:N0}% life left.' -f [double]$lifeLeft) }

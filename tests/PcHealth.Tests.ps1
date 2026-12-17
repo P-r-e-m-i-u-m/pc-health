@@ -675,7 +675,7 @@ Describe 'Scoring, verdict, and output format' {
 
     It '-Version prints the version' {
         $out = @(Invoke-PcHealthMain -Version)
-        (($out -join ' ') -match 'pc-health 1\.1\.1') | Should -BeTrue
+        (($out -join ' ') -match 'pc-health 1\.1\.2') | Should -BeTrue
     }
 }
 
@@ -770,7 +770,7 @@ Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {
         function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
-        $r.Detail | Should -Match 'NVMe percentage used: 8%'
+        $r.Detail | Should -Match 'NVMe health log: critical warning 0'
         $r.Detail | Should -Match 'life left: about 92%'
     }
 
@@ -828,7 +828,7 @@ Describe 'Disk errors, top writers, restart, GPU temp (mocked)' {
         (Get-PcHealthDiskErrors).Status | Should -Be 'Ok'
     }
 
-    It 'top writers lists the largest WriteTransferCount first, info only' {
+    It 'Disk activity lists top writers first as separate lines, info only' {
         Mock Get-PcCim {
             param($ClassName, $Filter, $Namespace, $Property)
             return @(
@@ -839,9 +839,37 @@ Describe 'Disk errors, top writers, restart, GPU temp (mocked)' {
         }
         $script:PcStorageLifeLeft = 95
         $r = Get-PcHealthTopWriters
+        $r.Category | Should -Be 'Disk activity'
         $r.Status | Should -Be 'Ok'
         $r.Penalty | Should -Be 0
-        $r.Detail | Should -Match '1\. big\.exe'
+        $r.Detail | Should -Match '1\. big\.exe, about'
+        $r.Detail | Should -Match 'counts all I/O'
+    }
+
+    It 'storage prints exactly one NVMe line, one free-space line, one temperature line' {
+        Mock Get-PcCim {
+            param($ClassName, $Filter, $Namespace, $Property)
+            switch ($ClassName) {
+                'Win32_LogicalDisk' { return @([PSCustomObject]@{ DeviceID = 'C:'; Size = [double](500 * 1073741824); FreeSpace = [double](400 * 1073741824) }) }
+                'Win32_DiskDrive' { return @([PSCustomObject]@{ Model = 'SSD'; Status = 'OK' }) }
+                'MSFT_PhysicalDisk' { return @([PSCustomObject]@{ HealthStatus = 0 }) }
+                'MSStorageDriver_FailurePredictStatus' { return @([PSCustomObject]@{ PredictFailure = $false }) }
+                'MSFT_StorageReliabilityCounter' { return @([PSCustomObject]@{ Wear = 0; Temperature = 39; ReadErrorsUncorrected = 0; WriteErrorsUncorrected = 0; ReadErrorsCorrected = 0; WriteErrorsCorrected = 0 }) }
+                default { return @() }
+            }
+        }
+        Mock Get-PcKnownSpaceUsers { param([switch]$Deep) return @() }
+        function Get-PhysicalDisk { return @() }
+        $script:PcNvmeLastError = 'IOException: fake skip reason'
+        Mock Get-PcNvmeHealth { return $null }
+        $r = Get-PcHealthStorage
+        $nvmeLines = @($r.Detail -split 'NVMe health log:')
+        ($nvmeLines.Count -eq 2) | Should -BeTrue
+        $r.Detail | Should -Match 'NVMe health log: skipped'
+        (($r.Detail -split 'Drive C: has').Count -eq 1) | Should -BeTrue
+        (($r.Detail -split 'System drive C: has').Count -eq 1) | Should -BeTrue
+        (($r.Detail -split 'Drive temperature:').Count -eq 2) | Should -BeTrue
+        (($r.Detail -split 'from the reliability counter').Count -eq 1) | Should -BeTrue
     }
 
     It 'top writers tip appears when life left is under 80 percent' {

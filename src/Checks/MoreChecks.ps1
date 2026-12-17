@@ -107,20 +107,21 @@ function Get-PcHealthDiskErrors {
 function Get-PcHealthTopWriters {
     $writers = @(Get-PcTopWriters -Count 5)
     if ($writers.Count -eq 0) {
-        return (New-PcResult -Category 'I/O writes since startup (can include non-disk activity)' -Status 'Skipped' -Summary 'Skipped - no process data was found.')
+        return (New-PcResult -Category 'Disk activity' -Status 'Skipped' -Summary 'Skipped - no process data was found.')
     }
     $details = @()
+    $details += 'This counts all I/O activity, not only disk writes.'
     $rank = 0
     foreach ($w in $writers) {
         $rank++
-        $details += ('{0}. {1} wrote about {2} since startup.' -f $rank, $w.Name, (Format-PcBytes $w.Bytes))
+        $details += ('{0}. {1}, about {2} since startup.' -f $rank, $w.Name, (Format-PcBytes $w.Bytes))
     }
     $advice = $null
     $lifeLeft = $script:PcStorageLifeLeft
     if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
         $advice = 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
     }
-    return (New-PcResult -Category 'I/O writes since startup (can include non-disk activity)' -Status 'Ok' -Summary 'I/O writes since startup are listed in Details.' -Detail $details -Advice $advice -Penalty 0)
+    return (New-PcResult -Category 'Disk activity' -Status 'Ok' -Summary 'Top disk activity since startup is listed in Details.' -Detail $details -Advice $advice -Penalty 0)
 }
 
 function Get-PcHealthLastRestart {

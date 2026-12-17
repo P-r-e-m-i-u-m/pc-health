@@ -4,6 +4,10 @@
 
 Nothing yet.
 
+## 1.1.2 - 2026-12-17
+
+- NVMe health log now always prints one line in `-Details` (values or a skip reason). Duplicate free-space and temperature lines removed. Top writers renamed to Disk activity with separate lines.
+
 ## 1.1.1 - 2026-12-16
 
 - Fixed `-Details` splitting decimals into one word per line.
