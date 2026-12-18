@@ -43,7 +43,7 @@ It looks at your drives (health warnings, free space, and the big folders AI too
 
 ## Is it safe?
 
-pchealth never changes anything unless you run -Fix and say yes. Plain runs and -Json only read things. They don't change settings, delete files, install or remove programs, and it doesn't send your data anywhere (the internet check does one ping and one DNS lookup). The SHA256 check catches a broken or half-downloaded file, but it can't protect you if someone changes the repo itself. You can read every line of `install.ps1` and `pchealth.ps1` before running anything, and I'd encourage you to. Windows 10 and 11, PowerShell 5.1 or 7.
+pchealth never changes anything unless you run -Fix and say yes. Plain runs and -Json only read things, apart from the small history file noted above. They don't change settings, delete files, or install or remove programs. No data is collected or sent anywhere. The only network activity is one ping and one DNS lookup for the internet check; turn it off with -NoNetwork. The SHA256 check catches a broken or half-downloaded file, but it can't protect you if someone changes the repo itself. You can read every line of `install.ps1` and `pchealth.ps1` before running anything, and I'd encourage you to. Windows 10 and 11, PowerShell 5.1 or 7.
 
 It asks for admin because a couple of checks need it (drive failure prediction is the main one). Click No and it carries on anyway, those checks just show as Skipped.
 
@@ -55,9 +55,25 @@ Honestly, I've mostly tested this on fresh Windows VMs in CI and with fake data 
 
 The NVMe SMART log reading (spare, percentage used, media errors) is new and experimental. I tested it on only a few drives, and CI VMs have no NVMe drives at all, so if it looks wrong on yours, please report it with what `pchealth -Details` printed.
 
-## Why not CrystalDiskInfo?
+## How is this different from CrystalDiskInfo?
 
-CrystalDiskInfo is great. It shows a lot more SSD detail than I do, so if you want the raw numbers, use it. I built this for people who don't know what to check. One command covers the whole PC with plain words advice, and the SSD check is just one part of it.
+CrystalDiskInfo is great for raw SMART data. It shows a lot more SSD detail than I do, so if you want the raw numbers, use it. I built this for people who don't know what to check. One quick command gives a plain-English answer for the whole PC, and (new) it estimates SSD lifespan too. The SSD check is just one part of it.
+
+AI helped me write parts of this tool. I have tested it on few machines, honestly mostly on one laptop and CI VMs, so it will get things wrong elsewhere.
+
+## Before you run the install line
+
+The one-line install downloads and runs [install.ps1](https://raw.githubusercontent.com/P-r-e-m-i-u-m/pc-health/main/install.ps1). It checks the file hash, copies the tool into `%LOCALAPPDATA%\PCHealth`, and adds that folder to your PATH. Nothing else.
+
+Want to read it first? Download it, open it, then run it:
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/P-r-e-m-i-u-m/pc-health/main/install.ps1 -OutFile .\install.ps1
+notepad .\install.ps1
+.\install.ps1
+```
+
+Reads your PC. The only file it writes is its own small history file. No data is collected or sent anywhere. The only network activity is one ping and one DNS lookup for the internet check; turn it off with -NoNetwork.
 
 ## Contributing
 
