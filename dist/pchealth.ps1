@@ -779,6 +779,9 @@ function Get-PcHealthStorage {
             if ($null -ne $tempMax) { $okParts += ('{0:N0} C.' -f [double]$tempMax) }
             $summary = ($okParts -join ' ')
         }
+        elseif ($null -ne $wearMax) {
+            $summary = 'Drive is healthy.'
+        }
     }
 
     return (New-PcResult -Category 'Storage' -Status $status -Summary $summary -Detail $details -Advice $advice)

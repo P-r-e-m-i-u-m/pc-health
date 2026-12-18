@@ -204,7 +204,7 @@ Describe 'Storage check (mocked)' {
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Summary | Should -Be 'Drive is healthy. 100% life left. 39 C.'
-        $r.Detail | Should -Match 'life left: about 100%'
+        $r.Detail | Should -Match 'SSD lifespan:'
     }
 
     It 'warns at wear 85 and fails at wear 95 (life USED, not life left)' {
@@ -226,7 +226,7 @@ Describe 'Storage check (mocked)' {
         function Get-PhysicalDisk { return @() }
         $warned = Get-PcHealthStorage
         $warned.Status | Should -Be 'Warn'
-        $warned.Detail | Should -Match 'life left: about 15%'
+        $warned.Detail | Should -Match 'SSD lifespan: Watch it'
         $script:MockWear = 95
         $failed = Get-PcHealthStorage
         $failed.Status | Should -Be 'Fail'
@@ -297,7 +297,7 @@ Describe 'Storage check (mocked)' {
         function Get-PhysicalDisk { return @() }
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Warn'
-        $r.Detail | Should -Match 'life left is unknown'
+        $r.Detail | Should -Match 'not available on this drive'
         $r.Detail | Should -Match 'temperature is unknown'
         $r.Detail | Should -Match 'could not be corrected'
     }
@@ -771,7 +771,7 @@ Describe 'NVMe SMART log parser (fake bytes, no drive touched)' {
         $r = Get-PcHealthStorage
         $r.Status | Should -Be 'Ok'
         $r.Detail | Should -Match 'NVMe health log: critical warning 0'
-        $r.Detail | Should -Match 'life left: about 92%'
+        $r.Detail | Should -Match 'SSD lifespan:'
     }
 
     It 'NVMe critical warning fails, low spare and media errors warn' {
@@ -1023,6 +1023,42 @@ Describe 'Share sanitizer (fake generic data)' {
     }
 }
 
+Describe 'SSD lifespan math (fake numbers only)' {
+    It 'normal case estimates years from TBW and daily writes' {
+        $v = Get-PcLifespanVerdict -WearPercent 10 -TotalWrittenTB 100 -DailyWriteTB 0.1 -TbwTB 600 -HistoryCount 5
+        $v.Verdict | Should -Be 'Good'
+        ($v.YearsLeft -gt 10) | Should -BeTrue
+        $v.Reason | Should -Match 'years of rated endurance are left'
+    }
+
+    It 'only one run says run again in a few days' {
+        $v = Get-PcLifespanVerdict -WearPercent 5 -TotalWrittenTB 50 -DailyWriteTB $null -TbwTB 600 -HistoryCount 1
+        $v.YearsLeft | Should -Be $null
+        $v.Reason | Should -Match 'Run this again in a few days'
+    }
+
+    It 'drive reports nothing is not available' {
+        $v = Get-PcLifespanVerdict -WearPercent $null -TotalWrittenTB $null -DailyWriteTB $null -TbwTB $null -HistoryCount 0
+        $v.Verdict | Should -Be 'Good'
+        $v.Reason | Should -Match 'not available on this drive'
+    }
+
+    It 'wear above 90 percent is Replace soon' {
+        $v = Get-PcLifespanVerdict -WearPercent 95 -TotalWrittenTB 900 -DailyWriteTB 1 -TbwTB 600 -HistoryCount 3
+        $v.Verdict | Should -Be 'Replace soon'
+        $v.Reason | Should -Match 'Wear is at 95%'
+    }
+
+    It 'history saves and reads back points' {
+        $path = Join-Path $TestDrive 'history.json'
+        $written = Save-PcLifespanHistoryPoint -TotalWrittenTB 42.5 -When ([datetime]'2026-01-01T00:00:00') -Path $path
+        $written | Should -Be $path
+        $rows = @(Read-PcLifespanHistory -Path $path)
+        $rows.Count | Should -Be 1
+        $rows[0].TotalWrittenTB | Should -Be 42.5
+    }
+}
+
 Describe 'Built artifacts' {
     It 'dist file exists and is pure ASCII' {
         (Test-Path -LiteralPath $script:DistPath) | Should -BeTrue
@@ -1043,7 +1079,7 @@ Describe 'Built artifacts' {
         $files = @(
             'build.ps1', 'install.ps1', 'run.ps1', 'dist\pchealth.ps1',
             'src\00-Param.ps1', 'src\Helpers.ps1', 'src\Output.ps1', 'src\Main.ps1',
-            'src\Checks\Disk.ps1', 'src\Checks\Nvme.ps1', 'src\Checks\MoreChecks.ps1',
+            'src\Checks\Disk.ps1', 'src\Checks\Lifespan.ps1', 'src\Checks\Nvme.ps1', 'src\Checks\MoreChecks.ps1',
             'src\Checks\Memory.ps1', 'src\Checks\Processor.ps1',
             'src\Checks\Graphics.ps1', 'src\Checks\Battery.ps1', 'src\Checks\Devices.ps1',
             'src\Checks\Crashes.ps1', 'src\Checks\NetworkSecurity.ps1',
