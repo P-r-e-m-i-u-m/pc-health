@@ -55,7 +55,7 @@ It looks at your drives (health warnings, free space, and the big folders AI too
 
 ## Is it safe?
 
-pchealth never changes anything unless you run -Fix and say yes. Plain runs and -Json only read things, apart from the small history file noted above. They don't change settings, delete files, or install or remove programs. No data is collected or sent anywhere. The only network activity is one ping and one DNS lookup for the internet check; turn it off with -NoNetwork. The SHA256 check catches a broken or half-downloaded file, but it can't protect you if someone changes the repo itself. You can read every line of `install.ps1` and `pchealth.ps1` before running anything, and I'd encourage you to. Windows 10 and 11, PowerShell 5.1 or 7.
+By default pchealth only reads your PC. It changes something only if you run it with -Fix, and -Undo reverts it. Plain runs and -Json only read things, apart from the small history file noted above. No data is collected or sent anywhere. The only network activity is one ping and one DNS lookup for the internet check; turn it off with -NoNetwork. The SHA256 check catches a broken or half-downloaded file, but it can't protect you if someone changes the repo itself. You can read every line of `install.ps1` and `pchealth.ps1` before running anything, and I'd encourage you to. Windows 10 and 11, PowerShell 5.1 or 7.
 
 It asks for admin because a couple of checks need it (drive failure prediction is the main one). Click No and it carries on anyway, those checks just show as Skipped.
 
