@@ -675,7 +675,7 @@ Describe 'Scoring, verdict, and output format' {
 
     It '-Version prints the version' {
         $out = @(Invoke-PcHealthMain -Version)
-        (($out -join ' ') -match 'pc-health 1\.1\.3') | Should -BeTrue
+        (($out -join ' ') -match 'pc-health 1\.2\.0') | Should -BeTrue
     }
 }
 

@@ -52,7 +52,7 @@
     Shows the short summary plus more detail.
 
 .NOTES
-    Version 1.1.3. It does not send your data anywhere (the internet check does one ping and one DNS lookup).
+    Version 1.2.0. No data is collected or sent anywhere. The only network activity is one ping and one DNS lookup for the internet check; turn it off with -NoNetwork.
 #>
 [CmdletBinding()]
 param(
@@ -70,5 +70,5 @@ param(
     [double]$Tbw = 0
 )
 
-$script:PcHealthVersion = '1.1.3'
+$script:PcHealthVersion = '1.2.0'
 $script:PcAdminDenied = $false

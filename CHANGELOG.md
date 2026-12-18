@@ -4,6 +4,10 @@
 
 Nothing yet.
 
+## 1.2.0 - 2026-12-18
+
+- SSD lifespan estimate from total data written and wear, with a small history file, a `-Tbw` rating option, and a plain Good / Watch it / Replace soon verdict. CrystalDiskInfo comparison and read-before-install notes in the README.
+
 ## 1.1.3 - 2026-12-17
 
 - Added `pchealth -Share` (cleaned Details report for issues), friendlier issue templates, and labels. Readme now says plainly this is an early version tested on one laptop.

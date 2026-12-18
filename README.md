@@ -37,6 +37,18 @@ WHAT TO DO
 
 Want cleanup too? `pchealth -Fix` shows a plan first and asks before every change. `pchealth -Undo` puts things back.
 
+With `-Details` you also get the SSD lifespan line. First run it just saves the starting point:
+
+```text
+SSD lifespan: Run this again in a few days to get a lifespan estimate.
+```
+
+After a few runs, with a rating like `-Tbw 600`, it looks like this:
+
+```text
+SSD lifespan: Good. At about 0.10 TB written per day, roughly 13.7 years of rated endurance are left.
+```
+
 ## What it checks
 
 It looks at your drives (health warnings, free space, and the big folders AI tools leave behind, like Ollama models and Docker data), RAM and the page file, the processor, the graphics driver, battery wear, devices Windows reports as broken, recent blue screens and sudden shutdowns, your internet, antivirus and firewall, Windows activation and updates, and the programs that start with Windows. If a check can't run it says Skipped instead of guessing. Flags are listed in [docs/flags.md](docs/flags.md), and `pchealth -Help` shows them too.
