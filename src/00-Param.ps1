@@ -40,6 +40,9 @@
 .PARAMETER Share
     Prints a cleaned Details report for pasting into an issue.
 
+.PARAMETER Tbw
+    Rated endurance in TB written for the SSD lifespan estimate.
+
 .EXAMPLE
     pchealth
     Shows a short health summary.
@@ -63,7 +66,8 @@ param(
     [switch]$Fix,
     [switch]$Undo,
     [switch]$Version,
-    [switch]$Share
+    [switch]$Share,
+    [double]$Tbw = 0
 )
 
 $script:PcHealthVersion = '1.1.3'

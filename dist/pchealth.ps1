@@ -44,6 +44,9 @@
 .PARAMETER Share
     Prints a cleaned Details report for pasting into an issue.
 
+.PARAMETER Tbw
+    Rated endurance in TB written for the SSD lifespan estimate.
+
 .EXAMPLE
     pchealth
     Shows a short health summary.
@@ -67,7 +70,8 @@ param(
     [switch]$Fix,
     [switch]$Undo,
     [switch]$Version,
-    [switch]$Share
+    [switch]$Share,
+    [double]$Tbw = 0
 )
 
 $script:PcHealthVersion = '1.1.3'
@@ -416,7 +420,7 @@ function ConvertTo-PcDriveHealth {
 }
 
 function Get-PcHealthStorage {
-    param([switch]$Deep)
+    param([switch]$Deep, [AllowNull()]$TbwTB = $null)
     $details = @()
     $status = 'Ok'
     $advice = $null
@@ -501,6 +505,8 @@ function Get-PcHealthStorage {
     $writeCorrected = $null
     $counterSeen = $false
     $counters = @()
+    $writtenKBTotal = $null
+    $powerOnHoursMax = $null
     # Main source: the Storage cmdlets reach the counter through the
     # PhysicalDisk association. A bare CIM class query often returns
     # nothing on real machines. Direct CIM stays as a fallback below.
@@ -554,6 +560,24 @@ function Get-PcHealthStorage {
             try { if ($null -ne $c.WriteErrorsUncorrected) { $writeUncorrected += [long]$c.WriteErrorsUncorrected } } catch { }
             try { if ($null -ne $c.ReadErrorsCorrected) { $readCorrected += [long]$c.ReadErrorsCorrected } } catch { }
             try { if ($null -ne $c.WriteErrorsCorrected) { $writeCorrected += [long]$c.WriteErrorsCorrected } } catch { }
+            foreach ($propName in @('WriteBytes', 'WrittenBytes', 'BytesWritten', 'TotalBytesWritten')) {
+                try {
+                    $prop = $c.PSObject.Properties[$propName]
+                    if (($null -ne $prop) -and ($null -ne $prop.Value)) {
+                        $kb = [double]$prop.Value / 1024.0
+                        if ($null -eq $writtenKBTotal) { $writtenKBTotal = 0 }
+                        $writtenKBTotal += $kb
+                    }
+                }
+                catch { }
+            }
+            try {
+                if ($null -ne $c.PowerOnHours) {
+                    $h = [double]$c.PowerOnHours
+                    if (($null -eq $powerOnHoursMax) -or ($h -gt $powerOnHoursMax)) { $powerOnHoursMax = $h }
+                }
+            }
+            catch { }
         }
     }
     catch {
@@ -601,10 +625,6 @@ function Get-PcHealthStorage {
     if ($null -ne $wearMax) {
         $lifeLeft = 100 - $wearMax
         if ($lifeLeft -lt 0) { $lifeLeft = 0 }
-        $details += ('Drive life left: about {0:N0}% (wear {1:N0}%).' -f $lifeLeft, $wearMax)
-    }
-    else {
-        $details += 'Drive life left is unknown.'
     }
     if ($null -ne $tempMax) {
         $details += ('Drive temperature: {0:N0} C.' -f [double]$tempMax)
@@ -613,6 +633,35 @@ function Get-PcHealthStorage {
         $details += 'Drive temperature is unknown.'
     }
     $script:PcStorageLifeLeft = $lifeLeft
+
+    # Lifespan estimate. Total written comes from the reliability
+    # counter when present, otherwise from the NVMe log total.
+    $totalWrittenTBValue = $null
+    if ($null -ne $writtenKBTotal) {
+        $totalWrittenTBValue = [double]$writtenKBTotal / 1073741824.0
+    }
+    elseif ($null -ne $nvme) {
+        try { $totalWrittenTBValue = [double]$nvme.TotalWrittenTB } catch { $totalWrittenTBValue = $null }
+    }
+    $tbwValue = $null
+    try { if ($null -ne $TbwTB) { $tbwValue = [double]$TbwTB } } catch { $tbwValue = $null }
+    $lifespan = $null
+    try {
+        $lifespan = Get-PcLifespanEstimate -WearPercent $wearMax -TotalWrittenTB $totalWrittenTBValue -TbwTB $tbwValue -HistoryPath $script:PcLifespanHistoryPathOverride
+    }
+    catch {
+        $lifespan = $null
+    }
+    if ($null -ne $lifespan) {
+        $details += $lifespan.Line
+        $script:PcStorageLifeLeft = $lifeLeft
+    }
+    if ($null -ne $totalWrittenTBValue) {
+        try { $null = Save-PcLifespanHistoryPoint -TotalWrittenTB $totalWrittenTBValue -Path $script:PcLifespanHistoryPathOverride } catch { }
+    }
+    if ($null -ne $powerOnHoursMax) {
+        $details += ('Power-on hours: {0:N0}.' -f [double]$powerOnHoursMax)
+    }
 
     if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
         $details += 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
@@ -689,6 +738,11 @@ function Get-PcHealthStorage {
         $summary = 'Your drive reports a warning.'
         $advice = 'Copy important files somewhere safe, just in case.'
     }
+    elseif (($null -ne $lifespan) -and ($lifespan.Result.Verdict -eq 'Watch it')) {
+        $status = 'Warn'
+        $summary = 'SSD lifespan: Watch it.'
+        $advice = 'Start thinking about a replacement drive. Back up important files soon.'
+    }
     elseif (($null -ne $wearMax) -and ($wearMax -ge 70)) {
         $status = 'Warn'
         $summary = 'Drive has used most of its life.'
@@ -728,6 +782,171 @@ function Get-PcHealthStorage {
     }
 
     return (New-PcResult -Category 'Storage' -Status $status -Summary $summary -Detail $details -Advice $advice)
+}
+
+# SSD lifespan estimate. The only file this tool writes (besides an
+# explicit -Fix or -Report) is its own tiny history file below.
+
+function Get-PcLifespanHistoryPath {
+    return (Join-Path $env:LOCALAPPDATA 'pc-health\history.json')
+}
+
+function Read-PcLifespanHistory {
+    param([string]$Path = '')
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-PcLifespanHistoryPath }
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    try {
+        $parsed = (Get-Content -LiteralPath $Path -Raw) | ConvertFrom-Json
+        $rows = @()
+        foreach ($item in @($parsed)) {
+            $date = $null
+            $written = $null
+            try { $date = [datetime]$item.Date } catch { $date = $null }
+            try { if ($null -ne $item.TotalWrittenTB) { $written = [double]$item.TotalWrittenTB } } catch { $written = $null }
+            if (($null -ne $date) -and ($null -ne $written)) {
+                $rows += [PSCustomObject]@{ Date = $date; TotalWrittenTB = $written }
+            }
+        }
+        return @($rows | Sort-Object -Property Date)
+    }
+    catch {
+        return @()
+    }
+}
+
+function Save-PcLifespanHistoryPoint {
+    param(
+        [Parameter(Mandatory = $true)][double]$TotalWrittenTB,
+        [datetime]$When = (Get-Date),
+        [string]$Path = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($Path)) { $Path = Get-PcLifespanHistoryPath }
+    $rows = @(Read-PcLifespanHistory -Path $Path)
+    $rows += [PSCustomObject]@{ Date = $When; TotalWrittenTB = [double]$TotalWrittenTB }
+    $rows = @($rows | Sort-Object -Property Date)
+    $dir = Split-Path -Parent $Path
+    if (-not [string]::IsNullOrWhiteSpace($dir) -and -not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $clean = @()
+    foreach ($r in $rows) {
+        $clean += [PSCustomObject]@{ Date = $r.Date.ToString('o'); TotalWrittenTB = [double]$r.TotalWrittenTB }
+    }
+    $json = @($clean) | ConvertTo-Json
+    $encoding = New-Object System.Text.ASCIIEncoding
+    [System.IO.File]::WriteAllText($Path, $json, $encoding)
+    return $Path
+}
+
+function Get-PcLifespanVerdict {
+    # Pure math, used by the checks and tested with fake numbers.
+    # Inputs may be null. Returns a plain verdict object.
+    param(
+        [AllowNull()]$WearPercent,
+        [AllowNull()]$TotalWrittenTB,
+        [AllowNull()]$DailyWriteTB,
+        [AllowNull()]$TbwTB,
+        [AllowNull()]$HistoryCount = 0
+    )
+    $count = 0
+    try { $count = [int]$HistoryCount } catch { $count = 0 }
+    $wear = $null
+    $total = $null
+    $daily = $null
+    $tbw = $null
+    try { if ($null -ne $WearPercent) { $wear = [double]$WearPercent } } catch { $wear = $null }
+    try { if ($null -ne $TotalWrittenTB) { $total = [double]$TotalWrittenTB } } catch { $total = $null }
+    try { if ($null -ne $DailyWriteTB) { $daily = [double]$DailyWriteTB } } catch { $daily = $null }
+    try { if ($null -ne $TbwTB -and [double]$TbwTB -gt 0) { $tbw = [double]$TbwTB } } catch { $tbw = $null }
+
+    $yearsLeft = $null
+    if (($null -ne $tbw) -and ($null -ne $total) -and ($null -ne $daily) -and ($daily -gt 0)) {
+        $remaining = $tbw - $total
+        if ($remaining -lt 0) { $remaining = 0 }
+        $yearsLeft = [math]::Round($remaining / $daily / 365.25, 1)
+    }
+
+    $verdict = 'Good'
+    $reason = ''
+    if (($null -ne $wear) -and ($wear -ge 90)) {
+        $verdict = 'Replace soon'
+        $reason = ('Wear is at {0:N0}%, so the drive has used most of its rated life.' -f $wear)
+    }
+    elseif (($null -ne $yearsLeft) -and ($yearsLeft -lt 1)) {
+        $verdict = 'Replace soon'
+        $reason = ('At about {0:N2} TB written per day, the rated endurance is nearly used up.' -f $daily)
+    }
+    elseif (($null -ne $wear) -and ($wear -ge 70)) {
+        $verdict = 'Watch it'
+        $reason = ('Wear is at {0:N0}%. Keep an eye on it and back up important files.' -f $wear)
+    }
+    elseif (($null -ne $yearsLeft) -and ($yearsLeft -lt 3)) {
+        $verdict = 'Watch it'
+        $reason = ('At about {0:N2} TB written per day, roughly {1:N1} years of rated endurance are left.' -f $daily, $yearsLeft)
+    }
+    elseif ($null -ne $yearsLeft) {
+        $reason = ('At about {0:N2} TB written per day, roughly {1:N1} years of rated endurance are left.' -f $daily, $yearsLeft)
+    }
+    elseif ($null -ne $wear) {
+        $reason = ('Used life is about {0:N0}%. Endurance rating is not available, so no years estimate is shown.' -f $wear)
+    }
+    elseif (($null -ne $total) -and ($count -ge 2)) {
+        $reason = 'Daily write rate is not available yet, so no years estimate is shown.'
+    }
+    elseif ($null -ne $total) {
+        $reason = 'Run this again in a few days to get a lifespan estimate.'
+    }
+    else {
+        $reason = 'Wear and total written are not available on this drive.'
+    }
+
+    return [PSCustomObject]@{
+        Verdict        = $verdict
+        Reason         = $reason
+        YearsLeft      = $yearsLeft
+        DailyWriteTB   = $daily
+        TotalWrittenTB = $total
+        WearPercent    = $wear
+        TbwTB          = $tbw
+    }
+}
+
+function Get-PcLifespanEstimate {
+    # Reads history, appends this run, and returns the verdict plus
+    # the one detail line to print. Called from the storage check.
+    param(
+        [AllowNull()]$WearPercent,
+        [AllowNull()]$TotalWrittenTB,
+        [AllowNull()]$TbwTB,
+        [string]$HistoryPath = ''
+    )
+    $history = @(Read-PcLifespanHistory -Path $HistoryPath)
+    $total = $null
+    try { if ($null -ne $TotalWrittenTB) { $total = [double]$TotalWrittenTB } } catch { $total = $null }
+    $daily = $null
+    if (($null -ne $total) -and ($history.Count -ge 1)) {
+        $first = $history[0]
+        $days = ([datetime]::Now - $first.Date).TotalDays
+        $written = $total - [double]$first.TotalWrittenTB
+        if (($days -gt 0) -and ($written -gt 0)) {
+            $daily = $written / $days
+        }
+    }
+    $result = Get-PcLifespanVerdict -WearPercent $WearPercent -TotalWrittenTB $total -DailyWriteTB $daily -TbwTB $TbwTB -HistoryCount ($history.Count + $(if ($null -ne $total) { 1 } else { 0 }))
+    $line = ''
+    if ($null -eq $total -and $null -eq $WearPercent) {
+        $line = 'SSD lifespan: not available on this drive.'
+    }
+    elseif ($null -ne $result.YearsLeft) {
+        $line = ('SSD lifespan: {0}. {1}' -f $result.Verdict, $result.Reason)
+    }
+    elseif ($history.Count -lt 1) {
+        $line = 'SSD lifespan: Run this again in a few days to get a lifespan estimate.'
+    }
+    else {
+        $line = ('SSD lifespan: {0}. {1}' -f $result.Verdict, $result.Reason)
+    }
+    return [PSCustomObject]@{ Result = $result; Line = $line; HistoryCount = $history.Count }
 }
 
 # NVMe SMART/Health log (page 02h) via IOCTL_STORAGE_QUERY_PROPERTY.
@@ -2474,10 +2693,10 @@ function Show-PcHelpText {
         '  pchealth -Details',
         '  pchealth -Json -NoNetwork',
         '',
-        'pchealth -Fix  Show a cleanup plan. Asks before every change.',
+        'pchealth -Fix  Show a cleanup plan. Asks before every change. -Tbw <TB> sets SSD endurance.',
         'pchealth -Undo Restore what the last -Fix saved.',
         '',
-        'pchealth only reads information. It never changes your PC.',
+        'Reads your PC. The only file it writes is its own small history file.',
         'Exit codes: 0 = healthy, 1 = something needs attention, 2 = serious problem.'
     )
     foreach ($line in $lines) { Write-Output $line }
@@ -2497,7 +2716,8 @@ function Invoke-PcHealthMain {
         [switch]$Fix,
         [switch]$Undo,
         [switch]$Version,
-        [switch]$Share
+        [switch]$Share,
+        [double]$Tbw = 0
     )
     if ($Version) {
         Write-Output ('pc-health ' + $script:PcHealthVersion)
@@ -2554,7 +2774,9 @@ function Invoke-PcHealthMain {
     }
 
     $results = @()
-    $results += Invoke-PcSafeCheck -Category 'Storage' -Check { Get-PcHealthStorage -Deep:$Deep }
+    $tbwValue = $null
+    if ($Tbw -gt 0) { $tbwValue = [double]$Tbw }
+    $results += Invoke-PcSafeCheck -Category 'Storage' -Check { Get-PcHealthStorage -Deep:$Deep -TbwTB $tbwValue }
     $results += Invoke-PcSafeCheck -Category 'Memory' -Check { Get-PcHealthMemory }
     $results += Invoke-PcSafeCheck -Category 'Processor' -Check { Get-PcHealthProcessor }
 
@@ -2645,7 +2867,7 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version -Share:$Share)
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version -Share:$Share -Tbw $Tbw)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
     if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {

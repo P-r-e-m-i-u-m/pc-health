@@ -12,7 +12,8 @@ function Invoke-PcHealthMain {
         [switch]$Fix,
         [switch]$Undo,
         [switch]$Version,
-        [switch]$Share
+        [switch]$Share,
+        [double]$Tbw = 0
     )
     if ($Version) {
         Write-Output ('pc-health ' + $script:PcHealthVersion)
@@ -69,7 +70,9 @@ function Invoke-PcHealthMain {
     }
 
     $results = @()
-    $results += Invoke-PcSafeCheck -Category 'Storage' -Check { Get-PcHealthStorage -Deep:$Deep }
+    $tbwValue = $null
+    if ($Tbw -gt 0) { $tbwValue = [double]$Tbw }
+    $results += Invoke-PcSafeCheck -Category 'Storage' -Check { Get-PcHealthStorage -Deep:$Deep -TbwTB $tbwValue }
     $results += Invoke-PcSafeCheck -Category 'Memory' -Check { Get-PcHealthMemory }
     $results += Invoke-PcSafeCheck -Category 'Processor' -Check { Get-PcHealthProcessor }
 
@@ -160,7 +163,7 @@ function Invoke-PcHealthMain {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version -Share:$Share)
+    $combined = @(Invoke-PcHealthMain -Details:$Details -Deep:$Deep -Json:$Json -Report:$Report -NoAdmin:$NoAdmin -NoNetwork:$NoNetwork -Help:$Help -Fix:$Fix -Undo:$Undo -Version:$Version -Share:$Share -Tbw $Tbw)
     $guardResult = Resolve-PcGuardResult -Combined $combined
     foreach ($line in $guardResult.Lines) { Write-Output $line }
     if ($env:PCH_ELEVATED_RELAUNCH -eq '1') {

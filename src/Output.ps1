@@ -181,10 +181,10 @@ function Show-PcHelpText {
         '  pchealth -Details',
         '  pchealth -Json -NoNetwork',
         '',
-        'pchealth -Fix  Show a cleanup plan. Asks before every change.',
+        'pchealth -Fix  Show a cleanup plan. Asks before every change. -Tbw <TB> sets SSD endurance.',
         'pchealth -Undo Restore what the last -Fix saved.',
         '',
-        'pchealth only reads information. It never changes your PC.',
+        'Reads your PC. The only file it writes is its own small history file.',
         'Exit codes: 0 = healthy, 1 = something needs attention, 2 = serious problem.'
     )
     foreach ($line in $lines) { Write-Output $line }

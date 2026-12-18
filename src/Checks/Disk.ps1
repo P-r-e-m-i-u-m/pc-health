@@ -24,7 +24,7 @@ function ConvertTo-PcDriveHealth {
 }
 
 function Get-PcHealthStorage {
-    param([switch]$Deep)
+    param([switch]$Deep, [AllowNull()]$TbwTB = $null)
     $details = @()
     $status = 'Ok'
     $advice = $null
@@ -109,6 +109,8 @@ function Get-PcHealthStorage {
     $writeCorrected = $null
     $counterSeen = $false
     $counters = @()
+    $writtenKBTotal = $null
+    $powerOnHoursMax = $null
     # Main source: the Storage cmdlets reach the counter through the
     # PhysicalDisk association. A bare CIM class query often returns
     # nothing on real machines. Direct CIM stays as a fallback below.
@@ -162,6 +164,24 @@ function Get-PcHealthStorage {
             try { if ($null -ne $c.WriteErrorsUncorrected) { $writeUncorrected += [long]$c.WriteErrorsUncorrected } } catch { }
             try { if ($null -ne $c.ReadErrorsCorrected) { $readCorrected += [long]$c.ReadErrorsCorrected } } catch { }
             try { if ($null -ne $c.WriteErrorsCorrected) { $writeCorrected += [long]$c.WriteErrorsCorrected } } catch { }
+            foreach ($propName in @('WriteBytes', 'WrittenBytes', 'BytesWritten', 'TotalBytesWritten')) {
+                try {
+                    $prop = $c.PSObject.Properties[$propName]
+                    if (($null -ne $prop) -and ($null -ne $prop.Value)) {
+                        $kb = [double]$prop.Value / 1024.0
+                        if ($null -eq $writtenKBTotal) { $writtenKBTotal = 0 }
+                        $writtenKBTotal += $kb
+                    }
+                }
+                catch { }
+            }
+            try {
+                if ($null -ne $c.PowerOnHours) {
+                    $h = [double]$c.PowerOnHours
+                    if (($null -eq $powerOnHoursMax) -or ($h -gt $powerOnHoursMax)) { $powerOnHoursMax = $h }
+                }
+            }
+            catch { }
         }
     }
     catch {
@@ -209,10 +229,6 @@ function Get-PcHealthStorage {
     if ($null -ne $wearMax) {
         $lifeLeft = 100 - $wearMax
         if ($lifeLeft -lt 0) { $lifeLeft = 0 }
-        $details += ('Drive life left: about {0:N0}% (wear {1:N0}%).' -f $lifeLeft, $wearMax)
-    }
-    else {
-        $details += 'Drive life left is unknown.'
     }
     if ($null -ne $tempMax) {
         $details += ('Drive temperature: {0:N0} C.' -f [double]$tempMax)
@@ -221,6 +237,35 @@ function Get-PcHealthStorage {
         $details += 'Drive temperature is unknown.'
     }
     $script:PcStorageLifeLeft = $lifeLeft
+
+    # Lifespan estimate. Total written comes from the reliability
+    # counter when present, otherwise from the NVMe log total.
+    $totalWrittenTBValue = $null
+    if ($null -ne $writtenKBTotal) {
+        $totalWrittenTBValue = [double]$writtenKBTotal / 1073741824.0
+    }
+    elseif ($null -ne $nvme) {
+        try { $totalWrittenTBValue = [double]$nvme.TotalWrittenTB } catch { $totalWrittenTBValue = $null }
+    }
+    $tbwValue = $null
+    try { if ($null -ne $TbwTB) { $tbwValue = [double]$TbwTB } } catch { $tbwValue = $null }
+    $lifespan = $null
+    try {
+        $lifespan = Get-PcLifespanEstimate -WearPercent $wearMax -TotalWrittenTB $totalWrittenTBValue -TbwTB $tbwValue -HistoryPath $script:PcLifespanHistoryPathOverride
+    }
+    catch {
+        $lifespan = $null
+    }
+    if ($null -ne $lifespan) {
+        $details += $lifespan.Line
+        $script:PcStorageLifeLeft = $lifeLeft
+    }
+    if ($null -ne $totalWrittenTBValue) {
+        try { $null = Save-PcLifespanHistoryPoint -TotalWrittenTB $totalWrittenTBValue -Path $script:PcLifespanHistoryPathOverride } catch { }
+    }
+    if ($null -ne $powerOnHoursMax) {
+        $details += ('Power-on hours: {0:N0}.' -f [double]$powerOnHoursMax)
+    }
 
     if (($null -ne $lifeLeft) -and ([double]$lifeLeft -lt 80)) {
         $details += 'Your drive has used a lot of its life. Programs that write a lot wear it faster.'
@@ -296,6 +341,11 @@ function Get-PcHealthStorage {
         $status = 'Warn'
         $summary = 'Your drive reports a warning.'
         $advice = 'Copy important files somewhere safe, just in case.'
+    }
+    elseif (($null -ne $lifespan) -and ($lifespan.Result.Verdict -eq 'Watch it')) {
+        $status = 'Warn'
+        $summary = 'SSD lifespan: Watch it.'
+        $advice = 'Start thinking about a replacement drive. Back up important files soon.'
     }
     elseif (($null -ne $wearMax) -and ($wearMax -ge 70)) {
         $status = 'Warn'
