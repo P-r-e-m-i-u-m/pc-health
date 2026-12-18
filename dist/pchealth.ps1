@@ -940,6 +940,9 @@ function Get-PcLifespanEstimate {
     if ($null -eq $total -and $null -eq $WearPercent) {
         $line = 'SSD lifespan: not available on this drive.'
     }
+    elseif ($result.Verdict -ne 'Good') {
+        $line = ('SSD lifespan: {0}. {1}' -f $result.Verdict, $result.Reason)
+    }
     elseif ($null -ne $result.YearsLeft) {
         $line = ('SSD lifespan: {0}. {1}' -f $result.Verdict, $result.Reason)
     }
