@@ -890,14 +890,14 @@ function Get-PcLifespanVerdict {
     elseif ($null -ne $yearsLeft) {
         $reason = ('At about {0:N2} TB written per day, roughly {1:N1} years of rated endurance are left.' -f $daily, $yearsLeft)
     }
+    elseif (($null -ne $total) -and ($count -lt 2)) {
+        $reason = 'Run this again in a few days to get a lifespan estimate.'
+    }
     elseif ($null -ne $wear) {
         $reason = ('Used life is about {0:N0}%. Endurance rating is not available, so no years estimate is shown.' -f $wear)
     }
     elseif (($null -ne $total) -and ($count -ge 2)) {
         $reason = 'Daily write rate is not available yet, so no years estimate is shown.'
-    }
-    elseif ($null -ne $total) {
-        $reason = 'Run this again in a few days to get a lifespan estimate.'
     }
     else {
         $reason = 'Wear and total written are not available on this drive.'
